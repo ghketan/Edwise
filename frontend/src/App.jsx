@@ -8,6 +8,7 @@ import Sidebar from './components/Sidebar';
 // Pages
 import Login from './pages/Login';
 import LegalDocument from './pages/LegalDocument';
+import ChangePassword from './pages/ChangePassword';
 import AdminDashboard from './pages/admin/AdminDashboard';
 import UserManagement from './pages/admin/UserManagement';
 import SetupClasses from './pages/admin/SetupClasses';
@@ -70,6 +71,7 @@ export default function App() {
           <Route element={<ProtectedRoute />}>
             <Route element={<AppLayout />}>
               <Route path="/" element={<RoleRedirect />} />
+              <Route path="/account/password" element={<ChangePassword />} />
 
               {/* Administrator routes */}
               <Route element={<ProtectedRoute allowedRoles={['ADMINISTRATOR']} />}>

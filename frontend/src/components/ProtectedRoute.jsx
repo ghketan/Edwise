@@ -1,11 +1,20 @@
 import React from 'react';
-import { Navigate, Outlet } from 'react-router-dom';
+import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { getAccessToken } from '../api/tokenStore';
 
 export default function ProtectedRoute({ allowedRoles }) {
   const { user, token, loading } = useAuth();
-  const currentToken = token || localStorage.getItem('access_token') || sessionStorage.getItem('access_token');
-  const currentUser = user || (sessionStorage.getItem('edwise_user') ? JSON.parse(sessionStorage.getItem('edwise_user')) : null);
+  const location = useLocation();
+  const currentToken = token || getAccessToken();
+  let cachedUser = null;
+  try {
+    cachedUser = JSON.parse(sessionStorage.getItem('edwise_user') || 'null');
+  } catch {
+    cachedUser = null; // corrupted cache: treat as signed out instead of crashing the app
+  }
+  // Note: role checks here only decide which screens to show; the API enforces every permission.
+  const currentUser = user || cachedUser;
 
   if (loading && !currentToken) {
     return (
@@ -20,6 +29,11 @@ export default function ProtectedRoute({ allowedRoles }) {
 
   if (!currentToken || !currentUser) {
     return <Navigate to="/login" replace />;
+  }
+
+  // A password chosen by someone else (new account / admin reset) must be replaced first.
+  if (currentUser.must_change_password && location.pathname !== '/account/password') {
+    return <Navigate to="/account/password" replace />;
   }
 
   if (allowedRoles && !allowedRoles.includes(currentUser.role)) {

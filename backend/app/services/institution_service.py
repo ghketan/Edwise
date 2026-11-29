@@ -1,7 +1,12 @@
 from typing import List, Optional
 from sqlalchemy.orm import Session
 from backend.app.core.exceptions import ConflictError, NotFoundError, ValidationError
-from backend.app.core.security import get_password_hash
+from backend.app.core.security import (
+    generate_claim_code,
+    generate_temporary_password,
+    get_password_hash,
+    hash_claim_code,
+)
 from backend.app.models.institution import (
     AcademicSession,
     Class,
@@ -144,13 +149,14 @@ def assign_subject_to_class(
         if not sub:
             raise NotFoundError("Subject not found")
     elif subject_data:
-        existing = db.query(Subject).filter(Subject.code == subject_data.get("code")).first()
+        subject_code = (subject_data.get("code") or "").strip().upper()
+        existing = db.query(Subject).filter(Subject.code == subject_code).first()
         if existing:
             sub = existing
         else:
             sub = Subject(
                 name=subject_data["name"],
-                code=subject_data["code"].upper(),
+                code=subject_code,
                 description=subject_data.get("description")
             )
             db.add(sub)
@@ -267,21 +273,33 @@ def get_subjects(db: Session) -> List[Subject]:
 
 
 # Teacher
-def create_teacher(db: Session, teacher_in: TeacherCreate, admin_user_id: Optional[int] = None) -> Teacher:
+def create_teacher(db: Session, teacher_in: TeacherCreate, admin_user_id: Optional[int] = None):
+    """
+    Create a teacher (and optionally a login). Returns (teacher, generated_password).
+    generated_password is only set when the server generated the initial password; it is shown to
+    the administrator once and the account must change it at first sign-in.
+    """
     existing = db.query(Teacher).filter(Teacher.employee_id == teacher_in.employee_id).first()
     if existing:
         raise ConflictError(f"Teacher with employee ID '{teacher_in.employee_id}' already exists")
 
     created_user_id = teacher_in.user_id
+    generated_password: Optional[str] = None
     if teacher_in.create_user_account and not created_user_id:
-        user_pwd = teacher_in.initial_password or "Teacher@123"
+        if db.query(User).filter(User.username == teacher_in.employee_id).first():
+            raise ConflictError(f"A user named '{teacher_in.employee_id}' already exists")
+        user_pwd = teacher_in.initial_password
+        if not user_pwd:
+            user_pwd = generate_temporary_password()
+            generated_password = user_pwd
         user = User(
             username=teacher_in.employee_id,
             email=str(teacher_in.email) if teacher_in.email else None,
             hashed_password=get_password_hash(user_pwd),
             role=UserRole.TEACHER,
             is_active=True,
-            is_verified=True
+            is_verified=True,
+            must_change_password=True,
         )
         db.add(user)
         db.flush()
@@ -303,7 +321,7 @@ def create_teacher(db: Session, teacher_in: TeacherCreate, admin_user_id: Option
     )
     db.commit()
     db.refresh(teacher)
-    return teacher
+    return teacher, generated_password
 
 
 def get_teachers(db: Session) -> List[Teacher]:
@@ -318,30 +336,49 @@ def import_student_roster(
 ) -> dict:
     """
     Admin imports a student roster (admission number, full name, class, section) (D-006, UI-002).
+    Every NEW student gets a one-time claim code; the readable codes are returned once in the
+    response (only a salted hash is stored). Existing admission numbers are skipped.
     """
     imported = 0
     skipped = 0
     errors = []
+    claim_codes = []
 
-    for item in roster:
-        # Check existing admission number
-        existing = db.query(Student).filter(Student.admission_number == item.admission_number).first()
-        if existing:
+    valid_class_ids = {row[0] for row in db.query(Class.id).all()}
+    section_to_class = {row[0]: row[1] for row in db.query(Section.id, Section.class_id).all()}
+    seen_in_batch = set()
+
+    for idx, item in enumerate(roster, start=1):
+        adm = (item.admission_number or "").strip()
+        name = (item.full_name or "").strip()
+        if not adm or not name:
+            errors.append({"row": idx, "admission_number": adm, "error": "admission number and full name are required"})
+            continue
+        if item.class_id not in valid_class_ids:
+            errors.append({"row": idx, "admission_number": adm, "error": f"class {item.class_id} does not exist"})
+            continue
+        if item.section_id is not None and section_to_class.get(item.section_id) != item.class_id:
+            errors.append({"row": idx, "admission_number": adm, "error": "section does not belong to the given class"})
+            continue
+        if adm in seen_in_batch or db.query(Student).filter(Student.admission_number == adm).first():
             skipped += 1
             continue
+        seen_in_batch.add(adm)
 
-        student = Student(
-            admission_number=item.admission_number,
-            full_name=item.full_name,
+        code = generate_claim_code()
+        db.add(Student(
+            admission_number=adm,
+            full_name=name,
             class_id=item.class_id,
             section_id=item.section_id,
             gender=item.gender,
             contact_email=item.contact_email,
             contact_phone=item.contact_phone,
             is_roster_claimed=False,
+            claim_code_hash=hash_claim_code(code),
             is_synthetic=False
-        )
-        db.add(student)
+        ))
+        claim_codes.append({"admission_number": adm, "full_name": name, "class_id": item.class_id, "claim_code": code})
         imported += 1
 
     create_audit_entry(
@@ -349,11 +386,51 @@ def import_student_roster(
         user_id=admin_user_id,
         action="roster.imported",
         entity_name="student",
-        new_values={"imported_count": imported, "skipped_count": skipped},
+        new_values={"imported_count": imported, "skipped_count": skipped, "error_count": len(errors)},
         reason="Admin imported student roster"
     )
     db.commit()
-    return {"imported": imported, "skipped": skipped, "errors": errors}
+    return {"imported": imported, "skipped": skipped, "errors": errors, "claim_codes": claim_codes}
+
+
+def reissue_claim_codes(
+    db: Session,
+    class_id: Optional[int] = None,
+    admission_numbers: Optional[List[str]] = None,
+    admin_user_id: Optional[int] = None,
+) -> List[dict]:
+    """New one-time claim codes for students who have not claimed their account yet (replaces any old code)."""
+    if class_id is None and not admission_numbers:
+        raise ValidationError("Give a class_id or a list of admission numbers")
+    query = db.query(Student).filter(
+        Student.user_id.is_(None),
+        Student.is_roster_claimed.is_(False),
+    )
+    if class_id is not None:
+        query = query.filter(Student.class_id == class_id)
+    if admission_numbers:
+        query = query.filter(Student.admission_number.in_([a.strip() for a in admission_numbers if a.strip()]))
+
+    issued = []
+    for student in query.order_by(Student.admission_number).all():
+        code = generate_claim_code()
+        student.claim_code_hash = hash_claim_code(code)
+        issued.append({
+            "admission_number": student.admission_number,
+            "full_name": student.full_name,
+            "class_id": student.class_id,
+            "claim_code": code,
+        })
+    create_audit_entry(
+        db=db,
+        user_id=admin_user_id,
+        action="roster.claim_codes_reissued",
+        entity_name="student",
+        new_values={"count": len(issued), "class_id": class_id},
+        reason="Admin re-issued roster claim codes"
+    )
+    db.commit()
+    return issued
 
 
 def get_students(db: Session, class_id: Optional[int] = None, section_id: Optional[int] = None) -> List[Student]:

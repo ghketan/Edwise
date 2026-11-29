@@ -1,87 +1,102 @@
+import hashlib
+from datetime import datetime, timezone
 from typing import Optional
+from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from backend.app.core.exceptions import ConflictError, NotFoundError, UnauthorizedError, ValidationError
+from backend.app.core.config import settings
+from backend.app.core.demo import DEMO_ALIASES_FOR_STU1001, is_protected_demo_username
+from backend.app.core.exceptions import (
+    BadRequestError,
+    ConflictError,
+    ForbiddenError,
+    UnauthorizedError,
+    ValidationError,
+)
+from backend.app.core.logging import logger
 from backend.app.core.security import (
+    burn_password_time,
     create_access_token,
     create_refresh_token,
     decode_token,
     get_password_hash,
+    validate_password_policy,
+    verify_claim_code,
     verify_password,
 )
-from backend.app.models.institution import Student, Teacher
+from backend.app.models.institution import Student
 from backend.app.models.user import User, UserRole
 from backend.app.schemas.auth import StudentRegisterRequest, Token
 from backend.app.services.audit_service import create_audit_entry
-from backend.app.core.logging import logger
 
-DUMMY_BCRYPT_HASH = "$2b$12$e8YkZ7kR74lXy9pUqT2K.O/Q0w5eXF6v1H1pZ7kR74lXy9pUqT2K."
+CLAIM_FAILURE_MESSAGE = (
+    "The admission number, class or claim code is not valid. "
+    "Check the details, or ask your school office for a claim code."
+)
+
+
+def _user_tag(username: Optional[str]) -> str:
+    """Short, non-reversible tag so security logs can correlate attempts without storing usernames."""
+    return hashlib.sha256((username or "").strip().lower().encode("utf-8")).hexdigest()[:12]
+
+
+def log_security_event(event: str, ip: Optional[str], username: Optional[str] = None, **extra) -> None:
+    parts = [f"event={event}", f"ip={ip or 'unknown'}"]
+    if username is not None:
+        parts.append(f"user_tag={_user_tag(username)}")
+    parts.extend(f"{k}={v}" for k, v in extra.items())
+    logger.warning("security " + " ".join(parts))
 
 
 def authenticate_user(db: Session, username: str, password: str) -> Optional[User]:
     """
-    Verify username/identifier, password, and active+verified status (C-05, H-06).
-    Supports exact username, case-insensitive username, student admission number,
-    contact email, and demo student aliases (alex_rivers / alex_carter).
-    Timing-safe against user enumeration.
+    Verify identifier + password and active/verified status (C-05, H-06).
+    Accepted identifiers: username (exact, then case-insensitive), account e-mail, student admission
+    number. (Matching on Student.contact_email was removed: it is not unique, so siblings sharing a
+    parent's address could land on each other's account.) Timing-safe against enumeration.
     """
-    from sqlalchemy import func
-
     clean_username = (username or "").strip()
     if not clean_username:
-        verify_password(password, DUMMY_BCRYPT_HASH)
+        burn_password_time(password)
         return None
+    lowered = clean_username.lower()
 
-    # 1. Exact match on username
+    # 1. Exact username, 2. case-insensitive username, 3. account e-mail
     user = db.query(User).filter(User.username == clean_username).first()
-
-    # 2. Case-insensitive match on username
     if not user:
-        user = db.query(User).filter(func.lower(User.username) == clean_username.lower()).first()
-
-    # 3. Match on User.email if present
+        user = db.query(User).filter(func.lower(User.username) == lowered).first()
     if not user:
-        user = db.query(User).filter(func.lower(User.email) == clean_username.lower()).first()
+        user = db.query(User).filter(func.lower(User.email) == lowered).first()
 
-    # 4. Match via Student admission_number or contact_email
+    # 4. Admission number -> linked user account
     if not user:
-        student = (
-            db.query(Student)
-            .filter(
-                (func.lower(Student.admission_number) == clean_username.lower())
-                | (func.lower(Student.contact_email) == clean_username.lower())
-            )
-            .first()
-        )
+        student = db.query(Student).filter(func.lower(Student.admission_number) == lowered).first()
         if student and student.user_id:
             user = db.query(User).filter(User.id == student.user_id).first()
 
-    # 5. Demo student aliases (alex_rivers / alex_carter) mapping to primary seeded student STU1001
-    if not user and clean_username.lower() in ("alex_rivers", "alex_carter", "alex rivers", "alex carter"):
+    # 5. Demo-only alias for the primary demo student
+    if not user and settings.DEMO_MODE and lowered in DEMO_ALIASES_FOR_STU1001:
         student = db.query(Student).filter(Student.admission_number == "STU1001").first()
         if student and student.user_id:
             user = db.query(User).filter(User.id == student.user_id).first()
 
     if not user:
-        # Dummy verification to equalize timing against enumeration
-        verify_password(password, DUMMY_BCRYPT_HASH)
+        burn_password_time(password)  # equalise timing with the wrong-password path
         return None
 
     if not verify_password(password, user.hashed_password):
         return None
 
-    # Check active and verified status (C-05)
     if not user.is_active or not user.is_verified:
         return None
 
     return user
 
 
-def create_user_tokens(db: Session, user: User) -> Token:
-    """Generate access and refresh tokens for an authenticated user."""
+def create_user_tokens(db: Session, user: User, auth_time: Optional[int] = None) -> Token:
+    """Generate access + refresh tokens. auth_time = unix time of the original login (kept across refreshes)."""
     student_id = None
     teacher_id = None
-    
     if user.role == UserRole.STUDENT and user.student_profile:
         student_id = user.student_profile.id
     elif user.role == UserRole.TEACHER and user.teacher_profile:
@@ -92,21 +107,20 @@ def create_user_tokens(db: Session, user: User) -> Token:
         "username": user.username,
         "role": user.role.value,
         "student_id": student_id,
-        "teacher_id": teacher_id
+        "teacher_id": teacher_id,
+        "tv": user.token_version or 0,
+        "auth_time": int(auth_time if auth_time is not None else datetime.now(timezone.utc).timestamp()),
     }
-    
-    access_token = create_access_token(payload)
-    refresh_token = create_refresh_token(payload)
-
     return Token(
-        access_token=access_token,
-        refresh_token=refresh_token,
+        access_token=create_access_token(payload),
+        refresh_token=create_refresh_token(payload),
         token_type="bearer",
         role=user.role,
         user_id=user.id,
         username=user.username,
         student_id=student_id,
-        teacher_id=teacher_id
+        teacher_id=teacher_id,
+        must_change_password=bool(user.must_change_password),
     )
 
 
@@ -114,76 +128,57 @@ def register_student_account(
     db: Session,
     request: StudentRegisterRequest,
     client_ip: Optional[str] = None
-) -> dict:
+) -> bool:
     """
-    Contract API-002, R-003, T-006, C-04:
-    Student self-registers with admission number and class.
-    Always returns uniform 202 response to prevent admission number enumeration.
-    Protected against race conditions, duplicate email 500s, and timing oracles.
-    """
-    # Uniform return value for all outcomes (C-04)
-    uniform_response = {
-        "message": "Registration request received and being processed.",
-        "status": "pending_verification"
-    }
+    Roster claim (Contract API-002, R-003). The student must present the one-time claim code the
+    school issued with the roster; knowing an admission number alone is no longer enough.
 
-    # Look for matching unclaimed roster entry
+    Returns False for ANY failure to identify the roster row (unknown number, wrong class, wrong or
+    missing code, already claimed) so the caller can return one identical response. Errors raised
+    after the code has been verified (e-mail already in use, ...) are specific, which is safe: only
+    someone holding the real code can reach them.
+    """
+    admission_number = request.admission_number.strip()
     student = db.query(Student).filter(
-        Student.admission_number == request.admission_number,
+        Student.admission_number == admission_number,
         Student.class_id == request.class_id,
         Student.user_id.is_(None),
-        Student.is_roster_claimed.is_(False)
+        Student.is_roster_claimed.is_(False),
     ).first()
 
-    if not student:
-        # Equalize bcrypt hash timing against enumeration
-        try:
-            get_password_hash("DummyTimingEqualizerPassword123")
-        except Exception:
-            pass
-        logger.info(f"Student registration attempt unlinked or invalid for class_id={request.class_id}")
-        return uniform_response
+    # Always performs one bcrypt comparison, whether or not a student / code exists.
+    code_ok = verify_claim_code(request.claim_code, student.claim_code_hash if student else None)
+    if not student or not code_ok:
+        return False
 
-    # Check if user already exists
-    existing_user = db.query(User).filter(User.username == request.admission_number).first()
-    if existing_user:
-        try:
-            get_password_hash("DummyTimingEqualizerPassword123")
-        except Exception:
-            pass
-        logger.info("Username collision during student registration")
-        return uniform_response
+    if db.query(User).filter(func.lower(User.username) == admission_number.lower()).first():
+        raise ConflictError("An account already exists for this admission number. Try signing in, or ask your school office.")
+
+    email_str = str(request.contact_email) if request.contact_email else None
+    if email_str and db.query(User).filter(func.lower(User.email) == email_str.lower()).first():
+        raise ConflictError("That e-mail address is already used by another account.")
 
     try:
-        # Check email uniqueness before attempting insert
-        if request.contact_email:
-            email_str = str(request.contact_email)
-            email_exists = db.query(User).filter(User.email == email_str).first()
-            if email_exists:
-                logger.info("Email already in use during student registration")
-                return uniform_response
-
-        hashed_pwd = get_password_hash(request.password)
         user = User(
-            username=request.admission_number,
-            email=str(request.contact_email) if request.contact_email else None,
-            hashed_password=hashed_pwd,
+            username=admission_number,
+            email=email_str,
+            hashed_password=get_password_hash(request.password),
             role=UserRole.STUDENT,
             is_active=True,
-            is_verified=True  # Verified against official unclaimed roster row
+            is_verified=True,  # verified by possession of the one-time claim code
+            must_change_password=False,
         )
         db.add(user)
         db.flush()
 
-        # Link student record
         student.user_id = user.id
         student.is_roster_claimed = True
-        if request.contact_email:
-            student.contact_email = str(request.contact_email)
+        student.claim_code_hash = None  # one-time use
+        if email_str:
+            student.contact_email = email_str
         if request.contact_phone:
             student.contact_phone = request.contact_phone
 
-        # Record audit log in same transaction (R-014)
         create_audit_entry(
             db=db,
             user_id=user.id,
@@ -192,38 +187,97 @@ def register_student_account(
             entity_id=student.id,
             old_values={"is_roster_claimed": False, "user_id": None},
             new_values={"is_roster_claimed": True, "user_id": user.id},
-            reason="Student roster claim and self-registration",
-            ip_address=client_ip
+            reason="Student roster claim with one-time claim code",
+            ip_address=client_ip,
         )
         db.commit()
+    except ValueError as e:
+        db.rollback()
+        raise ValidationError(str(e))
     except IntegrityError:
         db.rollback()
-        logger.warning("Database IntegrityError during student registration; rolled back safely")
-        return uniform_response
-    except Exception as e:
-        db.rollback()
-        logger.error(f"Unexpected error during student registration: {str(e)}")
-        return uniform_response
-
-    return uniform_response
+        logger.warning("IntegrityError during student registration; rolled back")
+        raise ConflictError("Registration could not be completed. Please try again or contact your school office.")
+    return True
 
 
 def refresh_user_token(db: Session, refresh_token_str: str) -> Token:
-    """Validate refresh token and issue new token pair enforcing active+verified (C-05)."""
+    """Validate a refresh token and issue a new pair (active + verified, version match, session cap)."""
     try:
         payload = decode_token(refresh_token_str)
         if payload.get("type") != "refresh":
-            raise UnauthorizedError("Invalid token type")
+            raise ValueError("wrong token type")
         user_id = int(payload.get("sub"))
-    except Exception as e:
-        raise UnauthorizedError(f"Invalid refresh token: {str(e)}")
+        token_version = int(payload.get("tv", 0))
+        issued = int(payload.get("auth_time") or payload.get("iat"))
+    except Exception:
+        raise UnauthorizedError("Invalid or expired refresh token")
 
     user = db.query(User).filter(
         User.id == user_id,
         User.is_active.is_(True),
-        User.is_verified.is_(True)
+        User.is_verified.is_(True),
     ).first()
     if not user:
-        raise UnauthorizedError("User no longer exists, is inactive, or is unverified")
+        raise UnauthorizedError("Invalid or expired refresh token")
+    if token_version != (user.token_version or 0):
+        raise UnauthorizedError("Session expired. Please sign in again.")
 
+    age_days = (datetime.now(timezone.utc).timestamp() - issued) / 86400
+    if age_days > settings.SESSION_MAX_DAYS:
+        raise UnauthorizedError("Session expired. Please sign in again.")
+
+    return create_user_tokens(db, user, auth_time=issued)
+
+
+def change_password(
+    db: Session,
+    user: User,
+    current_password: str,
+    new_password: str,
+    client_ip: Optional[str] = None,
+) -> Token:
+    """Change the caller's own password; revokes every other session and returns a fresh token pair."""
+    if is_protected_demo_username(user.username):
+        raise ForbiddenError("The shared demo accounts cannot change their password.")
+    if not verify_password(current_password, user.hashed_password):
+        raise BadRequestError("Current password is incorrect")
+    try:
+        validate_password_policy(new_password)
+    except ValueError as e:
+        raise ValidationError(str(e))
+    if new_password == current_password:
+        raise ValidationError("The new password must be different from the current one")
+
+    user.hashed_password = get_password_hash(new_password)
+    user.must_change_password = False
+    user.token_version = (user.token_version or 0) + 1
+    create_audit_entry(
+        db=db,
+        user_id=user.id,
+        action="user.password_changed",
+        entity_name="user",
+        entity_id=user.id,
+        reason="User changed own password",
+        ip_address=client_ip,
+    )
+    db.commit()
+    db.refresh(user)
     return create_user_tokens(db, user)
+
+
+def logout_user(db: Session, user: User, client_ip: Optional[str] = None) -> None:
+    """Revoke all of the user's tokens (every device). Shared demo accounts are exempt."""
+    if is_protected_demo_username(user.username):
+        return
+    user.token_version = (user.token_version or 0) + 1
+    create_audit_entry(
+        db=db,
+        user_id=user.id,
+        action="auth.logout",
+        entity_name="user",
+        entity_id=user.id,
+        reason="User signed out; outstanding tokens revoked",
+        ip_address=client_ip,
+    )
+    db.commit()

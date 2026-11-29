@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { clearTokens, getAccessToken, getRefreshToken, setTokens } from './tokenStore';
 
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL || '/api/v1',
@@ -10,7 +11,7 @@ const api = axios.create({
 // Request interceptor: attach bearer token
 api.interceptors.request.use(
   (config) => {
-    const token = localStorage.getItem('access_token') || sessionStorage.getItem('access_token');
+    const token = getAccessToken();
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
@@ -34,6 +35,14 @@ const processQueue = (error, token = null) => {
   failedQueue = [];
 };
 
+const endSession = () => {
+  clearTokens();
+  sessionStorage.removeItem('edwise_user');
+  if (window.location.pathname !== '/login') {
+    window.location.href = '/login';
+  }
+};
+
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
@@ -42,10 +51,21 @@ api.interceptors.response.use(
       return Promise.reject(error);
     }
 
+    // An administrator-issued password must be replaced before anything else works.
+    if (
+      error.response?.status === 403 &&
+      error.response?.data?.detail === 'password_change_required' &&
+      window.location.pathname !== '/account/password'
+    ) {
+      window.location.assign('/account/password');
+      return Promise.reject(error);
+    }
+
     const isAuthRoute =
       originalRequest.url?.includes('/auth/login') ||
       originalRequest.url?.includes('/auth/refresh') ||
-      originalRequest.url?.includes('/auth/register-student');
+      originalRequest.url?.includes('/auth/register-student') ||
+      originalRequest.url?.includes('/auth/logout');
 
     if (error.response?.status === 401 && !originalRequest._retry && !isAuthRoute) {
       if (isRefreshing) {
@@ -59,45 +79,31 @@ api.interceptors.response.use(
           .catch((err) => Promise.reject(err));
       }
 
+      const refreshToken = getRefreshToken();
+      if (!refreshToken) {
+        endSession();
+        return Promise.reject(error);
+      }
+
       originalRequest._retry = true;
       isRefreshing = true;
-
-      const refreshToken =
-        localStorage.getItem('refresh_token') || sessionStorage.getItem('refresh_token');
-
-      if (refreshToken) {
-        try {
-          const res = await axios.post('/api/v1/auth/refresh', {
-            refresh_token: refreshToken,
-          });
-          const { access_token, refresh_token: newRefresh } = res.data;
-          localStorage.setItem('access_token', access_token);
-          if (newRefresh) {
-            localStorage.setItem('refresh_token', newRefresh);
-          }
-          api.defaults.headers.common.Authorization = `Bearer ${access_token}`;
-          processQueue(null, access_token);
-          originalRequest.headers.Authorization = `Bearer ${access_token}`;
-          return api(originalRequest);
-        } catch (refreshErr) {
-          processQueue(refreshErr, null);
-          localStorage.removeItem('access_token');
-          localStorage.removeItem('refresh_token');
-          sessionStorage.clear();
-          if (window.location.pathname !== '/login') {
-            window.location.href = '/login';
-          }
-          return Promise.reject(refreshErr);
-        } finally {
-          isRefreshing = false;
-        }
-      } else {
-        localStorage.removeItem('access_token');
-        localStorage.removeItem('refresh_token');
-        sessionStorage.clear();
-        if (window.location.pathname !== '/login') {
-          window.location.href = '/login';
-        }
+      try {
+        // Use the configured API base (VITE_API_URL), not a relative path: in production the
+        // frontend (Cloudflare Pages) and the API (Render) are on different origins.
+        const res = await axios.post(`${api.defaults.baseURL}/auth/refresh`, {
+          refresh_token: refreshToken,
+        });
+        const { access_token, refresh_token: newRefresh } = res.data;
+        setTokens(access_token, newRefresh);
+        processQueue(null, access_token);
+        originalRequest.headers.Authorization = `Bearer ${access_token}`;
+        return api(originalRequest);
+      } catch (refreshErr) {
+        processQueue(refreshErr, null);
+        endSession();
+        return Promise.reject(refreshErr);
+      } finally {
+        isRefreshing = false;
       }
     }
 

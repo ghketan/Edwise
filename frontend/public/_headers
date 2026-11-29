@@ -1,0 +1,11 @@
+# Cloudflare Pages response headers (applies to every path).
+# Deploy in report-only mode first if you want to watch for violations: rename the CSP header to
+# Content-Security-Policy-Report-Only, browse the whole app once, then switch it back.
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
+  Cross-Origin-Opener-Policy: same-origin
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self' https://edwise-backend-wc1l.onrender.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'

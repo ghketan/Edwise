@@ -1,0 +1,4 @@
+# Placeholder SECRET_KEY that was committed on 2026-11-21 (commit 56e1bfd). It is a known-bad value that
+# the application now refuses to start with in production; rotate SECRET_KEY on Render regardless.
+56e1bfd75d7320609bd0849daa09b5359b071005:.env.example:generic-api-key:10
+56e1bfd75d7320609bd0849daa09b5359b071005:backend/app/core/config.py:generic-api-key:6

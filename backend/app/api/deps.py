@@ -2,14 +2,28 @@ from typing import List, Optional
 from fastapi import Depends, Header, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
+from backend.app.core.config import settings
 from backend.app.core.database import get_db
 from backend.app.core.exceptions import ForbiddenError, NotFoundError, UnauthorizedError
 from backend.app.core.logging import request_id_ctx, user_id_ctx
+from backend.app.core.rate_limit import extract_client_ip
 from backend.app.core.security import decode_token
 from backend.app.models.institution import ClassSubjectTeacher, Enrollment, Student, Teacher
 from backend.app.models.user import User, UserRole
 
 security = HTTPBearer(auto_error=False)
+
+# Endpoints a user may still call while a password change is pending.
+PASSWORD_CHANGE_EXEMPT_SUFFIXES = ("/auth/change-password", "/auth/me", "/auth/logout")
+
+
+def get_client_ip(request: Request) -> str:
+    """Client IP honouring TRUSTED_PROXY_HOPS (see core/rate_limit.extract_client_ip)."""
+    return extract_client_ip(
+        request.headers.get("x-forwarded-for"),
+        request.client.host if request.client else None,
+        settings.TRUSTED_PROXY_HOPS,
+    )
 
 
 def get_current_user(
@@ -28,8 +42,8 @@ def get_current_user(
     token = credentials.credentials
     try:
         payload = decode_token(token)
-    except Exception as e:
-        raise UnauthorizedError(str(e))
+    except Exception:
+        raise UnauthorizedError("Invalid or expired token")
 
     if payload.get("type") != "access":
         raise UnauthorizedError("Invalid token type: access token required")
@@ -51,6 +65,18 @@ def get_current_user(
     if not user.is_verified:
         raise UnauthorizedError("User account is unverified")
 
+    # Server-side revocation: tokens issued before the last logout / password change carry an
+    # older version. Tokens minted before this field existed have no 'tv' claim and count as 0.
+    try:
+        token_version = int(payload.get("tv", 0))
+    except (TypeError, ValueError):
+        raise UnauthorizedError("Invalid or expired token")
+    if token_version != (user.token_version or 0):
+        raise UnauthorizedError("Session expired. Please sign in again.")
+
+    if user.must_change_password and not request.url.path.endswith(PASSWORD_CHANGE_EXEMPT_SUFFIXES):
+        raise ForbiddenError("password_change_required")
+
     # Set contextvar and request state for structured logging (D-014, H-01)
     user_id_ctx.set(user.id)
     request.state.user_id = user.id
@@ -64,7 +90,7 @@ def require_roles(*allowed_roles: UserRole):
     """
     def role_checker(current_user: User = Depends(get_current_user)) -> User:
         if current_user.role not in allowed_roles:
-            raise ForbiddenError(f"Action requires one of roles: {[r.value for r in allowed_roles]}")
+            raise ForbiddenError("You do not have permission to perform this action")
         return current_user
     return role_checker
 

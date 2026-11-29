@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 class AttendanceEntry(BaseModel):
     student_id: int
     status: str  # present, absent, late, excused
-    notes: Optional[str] = None
+    notes: Optional[str] = Field(None, max_length=255)
 
     @field_validator("status")
     @classmethod
@@ -29,9 +29,9 @@ class AttendanceBulkSave(BaseModel):
     subject_id: Optional[int] = None
     is_full_day: bool = False
     date: date
-    reason: Optional[str] = None
-    entries: Optional[List[AttendanceEntry]] = None
-    records: Optional[List[AttendanceEntry]] = None
+    reason: Optional[str] = Field(None, max_length=500)
+    entries: Optional[List[AttendanceEntry]] = Field(None, max_length=1000)
+    records: Optional[List[AttendanceEntry]] = Field(None, max_length=1000)
 
     @model_validator(mode="before")
     @classmethod
@@ -77,10 +77,10 @@ class ExamBase(BaseModel):
     section_id: Optional[int] = None
     subject_id: int
     name: str
-    exam_type: str = "exam"
+    exam_type: str = Field("exam", max_length=50)
     date: date
-    time_slot: Optional[str] = "09:00 AM - 12:00 PM"
-    datesheet_filename: Optional[str] = None
+    time_slot: Optional[str] = Field("09:00 AM - 12:00 PM", max_length=50)
+    datesheet_filename: Optional[str] = Field(None, max_length=255)
     max_marks: float
     weightage: float = 1.0
 
@@ -93,6 +93,12 @@ class ExamBase(BaseModel):
 
 
 class ExamCreate(ExamBase):
+    @field_validator("datesheet_filename")
+    @classmethod
+    def ignore_client_datesheet_filename(cls, v: Optional[str]) -> Optional[str]:
+        # Only the upload endpoint may set this; a client-supplied value could point at another exam's file.
+        return None
+
     @field_validator("name")
     @classmethod
     def validate_name(cls, v: str) -> str:
@@ -143,7 +149,7 @@ class MarkEntry(BaseModel):
     student_id: int
     score: Optional[float] = None  # None indicates blank/unrecorded; 0.0 is an explicit zero
     is_absent: bool = False
-    remarks: Optional[str] = None
+    remarks: Optional[str] = Field(None, max_length=255)
 
 
 class MarksBulkSave(BaseModel):
@@ -151,8 +157,8 @@ class MarksBulkSave(BaseModel):
     Marks entry and editing with audit reason (R-005, R-014, UI-004).
     """
     exam_id: int
-    entries: List[MarkEntry]
-    reason: Optional[str] = None
+    entries: List[MarkEntry] = Field(..., max_length=2000)
+    reason: Optional[str] = Field(None, max_length=500)
 
 
 class MarkResponse(BaseModel):
@@ -181,7 +187,10 @@ class AssignmentBase(BaseModel):
 
 
 class AssignmentCreate(AssignmentBase):
-    pass
+    # Request-only limits (AssignmentBase is also the response model).
+    title: str = Field(..., min_length=1, max_length=200)
+    description: Optional[str] = Field(None, max_length=10000)
+    max_points: float = Field(100.0, gt=0, le=100000)
 
 
 class AssignmentResponse(AssignmentBase):
@@ -201,22 +210,22 @@ class SubmissionCreate(BaseModel):
     @field_validator("attachment_url")
     @classmethod
     def validate_attachment_url(cls, v: Optional[str]) -> Optional[str]:
-        """Only external http(s) links may be client-supplied; internal file paths are server-generated."""
+        """Clients may only supply external http(s) links. Internal file URLs are set by the server after upload."""
         if v is None:
             return None
         cleaned = v.strip()
         if not cleaned:
             return None
         lowered = cleaned.lower()
-        if not (lowered.startswith("http://") or lowered.startswith("https://") or lowered.startswith("/api/v1/assignments/files/")):
-            raise ValueError("attachment_url must be an http(s) link or valid assignment file endpoint")
+        if not (lowered.startswith("http://") or lowered.startswith("https://")):
+            raise ValueError("attachment_url must be an http(s) link")
         return cleaned
 
 
 class SubmissionGrade(BaseModel):
-    points_awarded: float
-    feedback: Optional[str] = None
-    reason: Optional[str] = None
+    points_awarded: float = Field(..., ge=0, le=100000)
+    feedback: Optional[str] = Field(None, max_length=5000)
+    reason: Optional[str] = Field(None, max_length=500)
 
 
 class SubmissionResponse(BaseModel):

@@ -18,6 +18,7 @@ export default function Login() {
 
   // Claim Roster State
   const [admissionNumber, setAdmissionNumber] = useState('');
+  const [claimCode, setClaimCode] = useState('');
   const [classId, setClassId] = useState('1');
   const [regPassword, setRegPassword] = useState('');
   const [showRegPassword, setShowRegPassword] = useState(false);
@@ -52,8 +53,9 @@ export default function Login() {
     }
   }, [isLoginTab, classes.length]);
 
-  // Quick Demo Profiles
-  const demoProfiles = {
+  // Quick Demo Profiles: only compiled into demo builds (VITE_SHOW_DEMO=true) and local development.
+  const SHOW_DEMO = import.meta.env.DEV || import.meta.env.VITE_SHOW_DEMO === 'true';
+  const demoProfiles = !SHOW_DEMO ? {} : {
     admin: {
       id: 'admin',
       pass: 'Admin@123',
@@ -99,7 +101,9 @@ export default function Login() {
         message: `Establishing secure session token for ${username}. Redirecting to Analytics Dashboard...`,
       });
       setTimeout(() => {
-        if (res?.role === 'ADMINISTRATOR') {
+        if (res?.must_change_password) {
+          navigate('/account/password', { replace: true });
+        } else if (res?.role === 'ADMINISTRATOR') {
           navigate('/admin', { replace: true });
         } else if (res?.role === 'TEACHER') {
           navigate('/teacher', { replace: true });
@@ -127,8 +131,17 @@ export default function Login() {
       return;
     }
 
-    if (regPassword.length < 8 || regPassword.length > 72) {
-      setError('Password must be between 8 and 72 characters.');
+    if (regPassword.length < 8) {
+      setError('Password must be at least 8 characters.');
+      return;
+    }
+    // The server limit is 72 BYTES (non-English letters and emoji use several bytes each).
+    if (new TextEncoder().encode(regPassword).length > 72) {
+      setError('Password is too long (72 bytes maximum; non-English characters count for more than one).');
+      return;
+    }
+    if (claimCode.trim().length < 6) {
+      setError('Enter the claim code your school gave you.');
       return;
     }
 
@@ -137,22 +150,23 @@ export default function Login() {
       const res = await registerStudent({
         admission_number: admissionNumber.trim(),
         class_id: parsedClassId,
+        claim_code: claimCode.trim(),
         password: regPassword,
         contact_email: contactEmail.trim() || null,
       });
 
-      // Uniform 202 anti-enumeration notification
       setStatusNotification({
-        type: 'anti-enumeration',
-        title: 'HTTP 202 Accepted: Verification Token Dispatched',
+        type: 'success',
+        title: 'Account activated',
         message:
           res.message ||
-          `If ${admissionNumber.trim()} corresponds to an unverified student record, an activation OTP link has been sent to ${
-            contactEmail || 'your registered contact'
-          }. Response is uniform to prevent account enumeration.`,
+          'Your account is active. Sign in with your admission number and the password you just chose.',
       });
+      setIsLoginTab(true);
+      setUsername(admissionNumber.trim());
 
       setAdmissionNumber('');
+      setClaimCode('');
       setRegPassword('');
       setContactEmail('');
     } catch (err) {
@@ -827,47 +841,49 @@ export default function Login() {
               </div>
 
               {/* Quick Demo Preset Chips */}
-              <div
-                className="mb-5 bg-slate-50/80 dark:bg-slate-100/90 border border-slate-200/80 rounded-2xl p-2.5 shadow-sm"
-                data-purpose="quick-credential-presets"
-              >
-                <div className="flex items-center justify-between mb-2 px-1">
-                  <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
-                    Quick Demo Profiles (Click to fill)
-                  </span>
-                  {selectedRole && (
-                    <span
-                      id="selected-role-badge"
-                      className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${selectedRole.badgeClass}`}
-                    >
-                      Role: {selectedRole.name}
+              {SHOW_DEMO && (
+                <div
+                  className="mb-5 bg-slate-50/80 dark:bg-slate-100/90 border border-slate-200/80 rounded-2xl p-2.5 shadow-sm"
+                  data-purpose="quick-credential-presets"
+                >
+                  <div className="flex items-center justify-between mb-2 px-1">
+                    <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+                      Quick Demo Profiles (Click to fill)
                     </span>
-                  )}
+                    {selectedRole && (
+                      <span
+                        id="selected-role-badge"
+                        className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${selectedRole.badgeClass}`}
+                      >
+                        Role: {selectedRole.name}
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => populateDemo('admin')}
+                      className="px-2 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/50 text-[11px] font-medium text-slate-700 transition flex items-center justify-center gap-1 shadow-xs cursor-pointer"
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-purple-500" /> Admin
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => populateDemo('teacher')}
+                      className="px-2 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/50 text-[11px] font-medium text-slate-700 transition flex items-center justify-center gap-1 shadow-xs cursor-pointer"
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" /> Teacher
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => populateDemo('student')}
+                      className="px-2 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/50 text-[11px] font-medium text-slate-700 transition flex items-center justify-center gap-1 shadow-xs cursor-pointer"
+                    >
+                      <span className="w-1.5 h-1.5 rounded-full bg-sky-500" /> Student
+                    </button>
+                  </div>
                 </div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => populateDemo('admin')}
-                    className="px-2 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/50 text-[11px] font-medium text-slate-700 transition flex items-center justify-center gap-1 shadow-xs cursor-pointer"
-                  >
-                    <span className="w-1.5 h-1.5 rounded-full bg-purple-500" /> Admin
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => populateDemo('teacher')}
-                    className="px-2 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/50 text-[11px] font-medium text-slate-700 transition flex items-center justify-center gap-1 shadow-xs cursor-pointer"
-                  >
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" /> Teacher
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => populateDemo('student')}
-                    className="px-2 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/50 text-[11px] font-medium text-slate-700 transition flex items-center justify-center gap-1 shadow-xs cursor-pointer"
-                  >
-                    <span className="w-1.5 h-1.5 rounded-full bg-sky-500" /> Student
-                  </button>
-                </div>
-              </div>
+              )}
 
               {/* Login Form */}
               <form id="login-form" onSubmit={handleLogin} className="space-y-4">
@@ -998,6 +1014,29 @@ export default function Login() {
                     placeholder="e.g. STU1003"
                     className="w-full h-11 px-3.5 text-xs sm:text-sm rounded-xl border border-slate-200 bg-white/95 text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all"
                   />
+                </div>
+
+                {/* One-time claim code issued by the school with the roster */}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1" htmlFor="claim-code">
+                    Claim Code <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    id="claim-code"
+                    name="claim-code"
+                    type="text"
+                    required
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={claimCode}
+                    onChange={(e) => setClaimCode(e.target.value)}
+                    placeholder="e.g. 7KQ2-M9XA-4TWD"
+                    className="w-full h-11 px-3.5 text-xs sm:text-sm rounded-xl border border-slate-200 bg-white/95 text-slate-800 placeholder-slate-400 tracking-wider uppercase focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all"
+                  />
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Your school office gives you this code. It can be used once.
+                    {SHOW_DEMO && ' Demo code for STU1003–STU1006: DEMO-CLAIM'}
+                  </p>
                 </div>
 
                 {/* Class / Grade Selector */}

@@ -21,6 +21,8 @@ from backend.app.schemas.institution import (
     EnrollmentResponse,
     SectionCreate,
     SectionResponse,
+    ReissueClaimCodesRequest,
+    RosterImportResponse,
     StudentResponse,
     StudentRosterImport,
     SubjectCreate,
@@ -28,6 +30,7 @@ from backend.app.schemas.institution import (
     TeacherAssignmentCreate,
     TeacherAssignmentResponse,
     TeacherCreate,
+    TeacherCreateResponse,
     TeacherResponse,
 )
 from backend.app.services.institution_service import (
@@ -49,6 +52,7 @@ from backend.app.services.institution_service import (
     get_teacher_assignments,
     get_teachers,
     import_student_roster,
+    reissue_claim_codes,
     remove_subject_from_class,
 )
 
@@ -165,13 +169,20 @@ def api_get_subjects(db: Session = Depends(get_db), current_user: User = Depends
 
 
 # Teachers
-@router.post("/teachers", response_model=TeacherResponse)
+@router.post("/teachers", response_model=TeacherCreateResponse)
 def api_create_teacher(
     teacher_in: TeacherCreate,
     db: Session = Depends(get_db),
     admin: User = Depends(require_admin)
 ):
-    return create_teacher(db, teacher_in, admin_user_id=admin.id)
+    """
+    Creates a teacher. With create_user_account=true and no initial_password, a random one-time
+    password is generated and returned ONCE in `initial_password`; the teacher must change it at first sign-in.
+    """
+    teacher, generated_password = create_teacher(db, teacher_in, admin_user_id=admin.id)
+    result = TeacherCreateResponse.model_validate(teacher)
+    result.initial_password = generated_password
+    return result
 
 
 @router.get("/teachers", response_model=List[TeacherResponse])
@@ -180,13 +191,29 @@ def api_get_teachers(db: Session = Depends(get_db), admin: User = Depends(requir
 
 
 # Students & Roster
-@router.post("/roster/import")
+@router.post("/roster/import", response_model=RosterImportResponse)
 def api_import_roster(
     roster_in: StudentRosterImport,
     db: Session = Depends(get_db),
     admin: User = Depends(require_admin)
 ):
+    """Imports students and returns a one-time claim code for each NEW student (shown only now)."""
     return import_student_roster(db, roster_in.students, admin_user_id=admin.id)
+
+
+@router.post("/roster/claim-codes")
+def api_reissue_claim_codes(
+    payload: ReissueClaimCodesRequest,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin)
+):
+    """Re-issue claim codes for students who have not claimed their account yet (whole class or a list)."""
+    return {"claim_codes": reissue_claim_codes(
+        db,
+        class_id=payload.class_id,
+        admission_numbers=payload.admission_numbers,
+        admin_user_id=admin.id,
+    )}
 
 
 @router.get("/students", response_model=List[StudentResponse])

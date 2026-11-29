@@ -1,6 +1,7 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { GraduationCap, LogOut, Calendar } from 'lucide-react';
+import { GraduationCap, LogOut, Calendar, KeyRound } from 'lucide-react';
 
 export default function Navbar() {
   const { user, role, sessions, activeSession, setActiveSession, logout } = useAuth();
@@ -74,9 +75,17 @@ export default function Navbar() {
                 {role}
               </span>
 
+              <Link
+                to="/account/password"
+                title="Change password"
+                className="p-1.5 text-outline dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 rounded-lg transition-colors ml-1"
+              >
+                <KeyRound className="w-4 h-4" />
+              </Link>
+
               {/* Logout button */}
               <button
-                onClick={logout}
+                onClick={() => logout()}
                 title="Sign Out"
                 className="p-1.5 text-outline dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-status-rose-bg dark:hover:bg-rose-950/40 rounded-lg transition-colors ml-1 cursor-pointer"
               >

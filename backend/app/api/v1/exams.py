@@ -1,6 +1,5 @@
 import mimetypes
 import os
-import re
 from datetime import date, datetime, timezone
 from typing import List, Optional
 from fastapi import APIRouter, Depends, File, UploadFile
@@ -16,11 +15,13 @@ from backend.app.api.deps import (
 )
 from backend.app.core.config import settings
 from backend.app.core.exceptions import NotFoundError, ValidationError
+from backend.app.core.uploads import content_matches_extension, make_stored_name, read_limited
 from backend.app.models.academics import Exam
 from backend.app.models.institution import ClassSubjectTeacher, Enrollment
 from backend.app.models.user import User, UserRole
 from backend.app.schemas.academics import ExamCreate, ExamResponse
 from backend.app.services.academics_service import create_exam
+from backend.app.services.audit_service import create_audit_entry
 
 router = APIRouter(prefix="/exams", tags=["Exams"])
 
@@ -209,23 +210,42 @@ def api_upload_exam_datesheet(
             f"Invalid file extension '{ext or 'none'}'. Allowed extensions: {sorted(ALLOWED_DATESHEET_EXTENSIONS)}"
         )
 
-    content = file.file.read()
+    content = read_limited(file.file, settings.MAX_UPLOAD_BYTES)
     if not content:
         raise ValidationError("Uploaded datesheet file is empty")
+    if not content_matches_extension(ext, content):
+        raise ValidationError("The file content does not match its extension")
 
     upload_dir = os.path.join(settings.BASE_DIR, "uploads", "datesheets")
     os.makedirs(upload_dir, exist_ok=True)
-    safe_base = re.sub(r"[^a-zA-Z0-9._-]", "_", raw_name)
-    while ".." in safe_base:
-        safe_base = safe_base.replace("..", "_")
-    filename = f"{int(datetime.now(timezone.utc).timestamp())}_{safe_base}"
+    filename = make_stored_name(raw_name)
     file_path = os.path.join(upload_dir, filename)
 
     with open(file_path, "wb") as buffer:
         buffer.write(content)
 
+    previous = exam.datesheet_filename
     exam.datesheet_filename = filename
+    create_audit_entry(
+        db=db,
+        user_id=current_user.id,
+        action="exam.datesheet_uploaded",
+        entity_name="exam",
+        entity_id=exam.id,
+        old_values={"datesheet_filename": previous},
+        new_values={"datesheet_filename": filename},
+        reason="Datesheet uploaded",
+    )
     db.commit()
+
+    # Best-effort cleanup of the file this upload replaced (basename only: never trust a stored path).
+    if previous:
+        old_path = os.path.join(upload_dir, os.path.basename(previous))
+        try:
+            if os.path.isfile(old_path):
+                os.remove(old_path)
+        except OSError:
+            pass
     return {"status": "success", "datesheet_filename": filename}
 
 
@@ -284,6 +304,7 @@ def api_download_exam_datesheet(
     return FileResponse(
         path=file_path,
         media_type=media_type or "application/octet-stream",
-        filename=safe_filename
+        filename=safe_filename,
+        content_disposition_type="attachment"
     )
 

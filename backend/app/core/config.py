@@ -1,38 +1,77 @@
+import hashlib
 import os
-from typing import Any, List, Optional, Union
-from pydantic import field_validator
+import secrets
+from typing import Any, List, Optional
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-DEFAULT_INSECURE_SECRET = "09d25e094faa6ca2556c818166b7a9563b93f7099f6f0f4caa6cf63b88e8d3e7"
+# SHA-256 digests of secrets that were published in this repository (the old
+# built-in default and the docker-compose fallback) plus a few classic weak
+# values. Only digests are stored, so no secret appears in the source.
+_KNOWN_BAD_SECRET_SHA256 = {
+    "570dad43de1af4c925f92c16a68a50936da42b7dd6fdeb24850507a1199aac89",
+    "1c5bd2a5379120ffe4a772ac29ad18ccd71b26a2e69eaa397f95efd014d24310",
+    "057ba03d6c44104863dc7361fe4578965d1887360f90a0895882e58a6248fc86",
+    "2bb80d537b1da3e38bd30361aa855686bde0eacd7162fef6a25fe97bf527a25b",
+    "048af2438891a89a3536ac09cc96ccbd34a1714e88cf8fdb63e6186dcc3ff89d",
+}
+MIN_SECRET_LENGTH = 32
+_ALLOWED_JWT_ALGORITHMS = {"HS256", "HS384", "HS512"}
+
+_DEV_CORS_ORIGINS = [
+    "http://localhost:3000",
+    "http://localhost:5173",
+    "http://127.0.0.1:3000",
+    "http://127.0.0.1:5173",
+    "http://localhost:8000",
+]
+
+
+def is_known_bad_secret(value: str) -> bool:
+    return hashlib.sha256((value or "").encode("utf-8")).hexdigest() in _KNOWN_BAD_SECRET_SHA256
 
 
 class Settings(BaseSettings):
     PROJECT_NAME: str = "EDWISE Learning Analytics Platform"
     VERSION: str = "1.0.0"
     API_V1_STR: str = "/api/v1"
-    
+
     # Environment
     ENVIRONMENT: str = "development"
-    DEBUG: bool = True
-    
+    DEBUG: bool = False
+    # Public demo deployment: seeds well-known demo accounts and enables the
+    # demo-only conveniences. MUST be false for any deployment with real data.
+    DEMO_MODE: bool = False
+
     # Database
     DATABASE_URL: str = "sqlite:///./edwise.db"
-    
+
     # Security & JWT
-    SECRET_KEY: str = DEFAULT_INSECURE_SECRET
+    # No built-in default: in development an ephemeral random key is generated
+    # at startup; in production the variable is mandatory (see validator below).
+    SECRET_KEY: str = ""
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
-    
+    # Hard cap on how long one login can be kept alive by refreshing.
+    SESSION_MAX_DAYS: int = 14
+
+    # Reverse-proxy handling. Render puts exactly one proxy in front of the app.
+    # The client IP is taken from X-Forwarded-For counting this many hops from
+    # the RIGHT (entries further left are client-controlled and untrusted).
+    # 0 disables X-Forwarded-For handling (local development).
+    TRUSTED_PROXY_HOPS: int = 0
+
+    # Request size guard (bytes) applied via Content-Length before parsing.
+    MAX_REQUEST_BYTES: int = 8 * 1024 * 1024
+    # Per-file cap for uploads (assignment files, datesheets).
+    MAX_UPLOAD_BYTES: int = 5 * 1024 * 1024
+
     # CORS
-    BACKEND_CORS_ORIGINS: List[str] = [
-        "http://localhost:3000",
-        "http://localhost:5173",
-        "http://127.0.0.1:3000",
-        "http://127.0.0.1:5173",
-        "http://localhost:8000",
-    ]
+    BACKEND_CORS_ORIGINS: List[str] = list(_DEV_CORS_ORIGINS)
     ALLOWED_ORIGINS: Optional[str] = None
+    # Preview/production hosts of the Cloudflare Pages project (NOT all of pages.dev).
+    CORS_ALLOW_ORIGIN_REGEX: Optional[str] = r"^https://([a-z0-9-]+\.)?edwise-c2g\.pages\.dev$"
 
     @field_validator("BACKEND_CORS_ORIGINS", mode="before")
     @classmethod
@@ -41,13 +80,7 @@ class Settings(BaseSettings):
             return [i.strip() for i in v.split(",") if i.strip()]
         elif isinstance(v, list):
             return v
-        return [
-            "http://localhost:3000",
-            "http://localhost:5173",
-            "http://127.0.0.1:3000",
-            "http://127.0.0.1:5173",
-            "http://localhost:8000",
-        ]
+        return list(_DEV_CORS_ORIGINS)
 
     # File paths
     BASE_DIR: str = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -61,14 +94,37 @@ class Settings(BaseSettings):
         extra="ignore"
     )
 
-    @field_validator("SECRET_KEY")
-    @classmethod
-    def validate_secret_key(cls, v: str, info) -> str:
-        # Check against default insecure key in production (C-08)
-        env = os.environ.get("ENVIRONMENT", "development")
-        if env.lower() == "production" and (not v or v == DEFAULT_INSECURE_SECRET):
-            raise ValueError("SECRET_KEY must be configured with a secure random key in production!")
-        return v
+    @property
+    def is_production(self) -> bool:
+        return self.ENVIRONMENT.strip().lower() == "production"
+
+    @model_validator(mode="after")
+    def validate_runtime_safety(self) -> "Settings":
+        # Uses the validated field values (so a value that only exists in .env is
+        # honoured, unlike the previous os.environ lookup).
+        if self.ALGORITHM not in _ALLOWED_JWT_ALGORITHMS:
+            raise ValueError(f"ALGORITHM must be one of {sorted(_ALLOWED_JWT_ALGORITHMS)}")
+
+        if self.is_production:
+            key = self.SECRET_KEY or ""
+            if len(key) < MIN_SECRET_LENGTH or is_known_bad_secret(key):
+                raise ValueError(
+                    "SECRET_KEY must be set to a unique random value of at least "
+                    f"{MIN_SECRET_LENGTH} characters in production "
+                    "(generate one with: python -c \"import secrets; print(secrets.token_urlsafe(48))\")"
+                )
+            if self.DATABASE_URL.lower().startswith("sqlite"):
+                raise ValueError(
+                    "DATABASE_URL points to SQLite in production. Refusing to start: "
+                    "the container disk is ephemeral and would silently lose all data."
+                )
+        else:
+            if not self.SECRET_KEY:
+                # Ephemeral development key; tokens stop working when the process restarts.
+                self.SECRET_KEY = secrets.token_urlsafe(48)
+            elif is_known_bad_secret(self.SECRET_KEY):
+                raise ValueError("SECRET_KEY is a publicly known value; generate a fresh one.")
+        return self
 
 
 settings = Settings()

@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { authApi } from '../api/auth';
 import { institutionApi } from '../api/institution';
 import { decodeJwtPayload } from '../utils/format';
+import { clearTokens, getAccessToken, setTokens } from '../api/tokenStore';
 
 const AuthContext = createContext(null);
 
@@ -11,20 +12,25 @@ export const AuthProvider = ({ children }) => {
     const saved = sessionStorage.getItem('edwise_user');
     return saved ? JSON.parse(saved) : null;
   });
-  const [token, setToken] = useState(() => localStorage.getItem('access_token') || sessionStorage.getItem('access_token'));
+  const [token, setToken] = useState(() => getAccessToken());
   const [sessions, setSessions] = useState([]);
   const [activeSession, setActiveSession] = useState(null);
   const [loading, setLoading] = useState(true);
   const hydratedTokenRef = useRef(null);
   const inFlightHydrationRef = useRef(null);
 
-  const logout = useCallback(() => {
+  // revokeOnServer=false is used when the server already rejected the token (nothing left to revoke).
+  const logout = useCallback(async (revokeOnServer = true) => {
+    if (revokeOnServer && getAccessToken()) {
+      try {
+        await authApi.logout();
+      } catch {
+        // Signing out locally must always work, even if the server cannot be reached.
+      }
+    }
     hydratedTokenRef.current = null;
     inFlightHydrationRef.current = null;
-    localStorage.removeItem('access_token');
-    localStorage.removeItem('refresh_token');
-    sessionStorage.removeItem('access_token');
-    sessionStorage.removeItem('refresh_token');
+    clearTokens();
     sessionStorage.removeItem('edwise_user');
     setUser(null);
     setToken(null);
@@ -74,7 +80,7 @@ export const AuthProvider = ({ children }) => {
       console.error('Session init error:', err);
       // Only logout if 401 unauthorized
       if (err.response?.status === 401) {
-        logout();
+        logout(false);
       }
     }
   }, [logout]);
@@ -90,7 +96,7 @@ export const AuthProvider = ({ children }) => {
           });
         }
         await inFlightHydrationRef.current;
-        if (localStorage.getItem('access_token') === token) {
+        if (getAccessToken() === token) {
           hydratedTokenRef.current = token;
         }
       }
@@ -104,16 +110,14 @@ export const AuthProvider = ({ children }) => {
 
   const login = async (username, password) => {
     const res = await authApi.login(username, password);
-    localStorage.setItem('access_token', res.access_token);
-    if (res.refresh_token) {
-      localStorage.setItem('refresh_token', res.refresh_token);
-    }
+    setTokens(res.access_token, res.refresh_token);
     const baseUser = {
       id: res.user_id,
       username: res.username,
       role: res.role,
       student_id: res.student_id,
       teacher_id: res.teacher_id,
+      must_change_password: !!res.must_change_password,
     };
     setUser(baseUser);
     sessionStorage.setItem('edwise_user', JSON.stringify(baseUser));
@@ -130,6 +134,18 @@ export const AuthProvider = ({ children }) => {
 
   const registerStudent = async (data) => {
     return await authApi.registerStudent(data);
+  };
+
+  // Called after a successful password change: adopt the fresh token pair for this session.
+  const applyTokenResponse = (res) => {
+    setTokens(res.access_token, res.refresh_token);
+    hydratedTokenRef.current = null;
+    setUser((prev) => {
+      const next = { ...(prev || {}), must_change_password: false };
+      sessionStorage.setItem('edwise_user', JSON.stringify(next));
+      return next;
+    });
+    setToken(res.access_token);
   };
 
   const value = {
@@ -149,6 +165,8 @@ export const AuthProvider = ({ children }) => {
     login,
     logout,
     registerStudent,
+    applyTokenResponse,
+    mustChangePassword: !!user?.must_change_password,
     loading,
   };
 

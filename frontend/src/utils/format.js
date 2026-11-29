@@ -31,6 +31,16 @@ export function extractApiError(err, fallback = 'An unexpected error occurred') 
   return fallback;
 }
 
+// Client-side upload guard (UX only: the server enforces the real limit).
+export const MAX_UPLOAD_MB = 5;
+export function uploadSizeError(file, maxMb = MAX_UPLOAD_MB) {
+  if (!file) return '';
+  if (file.size > maxMb * 1024 * 1024) {
+    return `"${file.name}" is ${(file.size / (1024 * 1024)).toFixed(1)} MB; the limit is ${maxMb} MB.`;
+  }
+  return '';
+}
+
 export function getLocalDateString(d = new Date()) {
   const dateObj = typeof d === 'string' ? new Date(d) : d;
   if (Number.isNaN(dateObj.getTime())) return '';

@@ -1,10 +1,12 @@
 from typing import List
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
+from sqlalchemy import func
 from sqlalchemy.orm import Session
-from backend.app.api.deps import get_db, require_admin
-from backend.app.core.exceptions import ConflictError, NotFoundError, ValidationError
+from backend.app.api.deps import get_client_ip, get_db, require_admin
+from backend.app.core.demo import is_protected_demo_username
+from backend.app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from backend.app.core.security import get_password_hash
-from backend.app.models.user import User
+from backend.app.models.user import User, UserRole
 from backend.app.schemas.user import UserCreate, UserResponse, UserUpdate
 from backend.app.services.audit_service import create_audit_entry
 
@@ -13,18 +15,23 @@ router = APIRouter(prefix="/users", tags=["Users"])
 
 @router.get("", response_model=List[UserResponse])
 def list_users(db: Session = Depends(get_db), admin: User = Depends(require_admin)):
-    return db.query(User).all()
+    return db.query(User).order_by(User.id).all()
 
 
 @router.post("", response_model=UserResponse)
-def create_user(user_in: UserCreate, db: Session = Depends(get_db), admin: User = Depends(require_admin)):
-    existing = db.query(User).filter(User.username == user_in.username).first()
-    if existing:
-        raise ConflictError(f"User with username '{user_in.username}' already exists")
+def create_user(
+    user_in: UserCreate,
+    http_req: Request,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    username = user_in.username.strip()
+    if db.query(User).filter(func.lower(User.username) == username.lower()).first():
+        raise ConflictError(f"User with username '{username}' already exists")
 
     if user_in.email:
-        email_exists = db.query(User).filter(User.email == str(user_in.email)).first()
-        if email_exists:
+        email_str = str(user_in.email)
+        if db.query(User).filter(func.lower(User.email) == email_str.lower()).first():
             raise ConflictError(f"Email '{user_in.email}' is already in use")
 
     try:
@@ -33,12 +40,14 @@ def create_user(user_in: UserCreate, db: Session = Depends(get_db), admin: User 
         raise ValidationError(str(e))
 
     user = User(
-        username=user_in.username,
+        username=username,
         email=str(user_in.email) if user_in.email else None,
         hashed_password=hashed_pwd,
         role=user_in.role,
         is_active=user_in.is_active,
-        is_verified=user_in.is_verified
+        is_verified=user_in.is_verified,
+        # The administrator chose this password, so the owner must replace it at first sign-in.
+        must_change_password=user_in.role != UserRole.ADMINISTRATOR,
     )
     db.add(user)
     db.flush()
@@ -50,7 +59,8 @@ def create_user(user_in: UserCreate, db: Session = Depends(get_db), admin: User 
         entity_name="user",
         entity_id=user.id,
         new_values={"username": user.username, "role": user.role.value, "is_active": user.is_active},
-        reason="Admin created user account"
+        reason="Admin created user account",
+        ip_address=get_client_ip(http_req),
     )
     db.commit()
     db.refresh(user)
@@ -58,16 +68,37 @@ def create_user(user_in: UserCreate, db: Session = Depends(get_db), admin: User 
 
 
 @router.put("/{user_id}", response_model=UserResponse)
-def update_user(user_id: int, user_in: UserUpdate, db: Session = Depends(get_db), admin: User = Depends(require_admin)):
+def update_user(
+    user_id: int,
+    user_in: UserUpdate,
+    http_req: Request,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise NotFoundError("User not found")
+
+    if is_protected_demo_username(user.username):
+        raise ForbiddenError("The shared demo accounts cannot be modified.")
+
+    # Guard rails: an administrator cannot lock the platform out of administration.
+    if user_in.is_active is False and user.role == UserRole.ADMINISTRATOR:
+        if user.id == admin.id:
+            raise ForbiddenError("You cannot deactivate your own account.")
+        other_active_admins = db.query(User).filter(
+            User.role == UserRole.ADMINISTRATOR, User.is_active.is_(True), User.id != user.id
+        ).count()
+        if other_active_admins == 0:
+            raise ForbiddenError("At least one active administrator must remain.")
 
     old_vals = {"email": user.email, "is_active": user.is_active, "is_verified": user.is_verified}
 
     if user_in.email is not None:
         email_str = str(user_in.email)
-        existing_email = db.query(User).filter(User.email == email_str, User.id != user_id).first()
+        existing_email = db.query(User).filter(
+            func.lower(User.email) == email_str.lower(), User.id != user_id
+        ).first()
         if existing_email:
             raise ConflictError(f"Email '{email_str}' is already in use by another user")
         user.email = email_str
@@ -76,13 +107,21 @@ def update_user(user_id: int, user_in: UserUpdate, db: Session = Depends(get_db)
         user.is_active = user_in.is_active
     if user_in.is_verified is not None:
         user.is_verified = user_in.is_verified
+
+    password_reset = False
     if user_in.password:
         try:
             user.hashed_password = get_password_hash(user_in.password)
         except ValueError as e:
             raise ValidationError(str(e))
+        password_reset = True
+        user.token_version = (user.token_version or 0) + 1       # revoke every existing session
+        user.must_change_password = user.id != admin.id          # the owner must pick their own password
 
     db.flush()
+    new_vals = {"email": user.email, "is_active": user.is_active, "is_verified": user.is_verified}
+    if password_reset:
+        new_vals["password_reset"] = True  # never log the password itself
     create_audit_entry(
         db=db,
         user_id=admin.id,
@@ -90,8 +129,9 @@ def update_user(user_id: int, user_in: UserUpdate, db: Session = Depends(get_db)
         entity_name="user",
         entity_id=user.id,
         old_values=old_vals,
-        new_values={"email": user.email, "is_active": user.is_active, "is_verified": user.is_verified},
-        reason="Admin updated user account"
+        new_values=new_vals,
+        reason="Admin updated user account" + (" (password reset)" if password_reset else ""),
+        ip_address=get_client_ip(http_req),
     )
     db.commit()
     db.refresh(user)
@@ -99,7 +139,12 @@ def update_user(user_id: int, user_in: UserUpdate, db: Session = Depends(get_db)
 
 
 @router.post("/{user_id}/verify", response_model=UserResponse)
-def verify_user(user_id: int, db: Session = Depends(get_db), admin: User = Depends(require_admin)):
+def verify_user(
+    user_id: int,
+    http_req: Request,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise NotFoundError("User not found")
@@ -116,7 +161,8 @@ def verify_user(user_id: int, db: Session = Depends(get_db), admin: User = Depen
         entity_id=user.id,
         old_values={"is_verified": old_val},
         new_values={"is_verified": True},
-        reason="Admin verified user account"
+        reason="Admin verified user account",
+        ip_address=get_client_ip(http_req),
     )
     db.commit()
     db.refresh(user)

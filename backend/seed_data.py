@@ -7,7 +7,9 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 from backend.app.core.config import settings
 from backend.app.core.database import Base, SessionLocal, engine
-from backend.app.core.security import get_password_hash
+from backend.app.core.demo import DEMO_CLAIM_CODE
+from backend.app.core.schema_upgrades import ensure_schema_upgrades
+from backend.app.core.security import get_password_hash, hash_claim_code
 from backend.app.ml_engine.trainer import train_and_save_artifacts
 from backend.app.models.academics import (
     Announcement,
@@ -38,17 +40,7 @@ from backend.app.models.user import User, UserRole
 def seed_database():
     print("Beginning EDWISE database seeding...")
     Base.metadata.create_all(bind=engine)
-    try:
-        with engine.begin() as conn:
-            from sqlalchemy import text
-            res_exams = conn.execute(text("PRAGMA table_info(exams)")).fetchall()
-            exam_cols = [r[1] for r in res_exams]
-            if exam_cols and "time_slot" not in exam_cols:
-                conn.execute(text("ALTER TABLE exams ADD COLUMN time_slot VARCHAR(50) DEFAULT '09:00 AM - 12:00 PM'"))
-            if exam_cols and "datesheet_filename" not in exam_cols:
-                conn.execute(text("ALTER TABLE exams ADD COLUMN datesheet_filename VARCHAR(255)"))
-    except Exception as e:
-        print(f"Migration note: {e}")
+    ensure_schema_upgrades(engine)
     db = SessionLocal()
 
     try:
@@ -257,6 +249,7 @@ def seed_database():
                     section_id=section_a.id,
                     contact_email=email,
                     is_roster_claimed=should_claim,
+                    claim_code_hash=None if should_claim else hash_claim_code(DEMO_CLAIM_CODE),
                     is_synthetic=True
                 )
                 db.add(student)
@@ -478,9 +471,23 @@ def seed_database():
         db.flush()
         print("Populated recommendation rules.")
 
+        # Demo roster rows seeded before claim codes existed get the public demo claim code too.
+        for pending in db.query(Student).filter(
+            Student.is_synthetic.is_(True),
+            Student.is_roster_claimed.is_(False),
+            Student.claim_code_hash.is_(None),
+        ).all():
+            pending.claim_code_hash = hash_claim_code(DEMO_CLAIM_CODE)
+        db.flush()
+
         # 12. Train and Register ML Models (D-005, R-015)
-        print("Training baseline ML models and registering in model_registry...")
-        meta = train_and_save_artifacts()
+        artifacts_present = os.path.exists(os.path.join(settings.MODEL_ARTIFACTS_DIR, "regression_v1.joblib"))
+        if artifacts_present and db.query(ModelRegistry).count() > 0:
+            print("Model artifacts and registry already present; skipping retraining.")
+            meta = {}
+        else:
+            print("Training baseline ML models and registering in model_registry...")
+            meta = train_and_save_artifacts()
 
         for task_name, task_data in meta.items():
             existing_reg = db.query(ModelRegistry).filter(ModelRegistry.version == task_data["version"]).first()
@@ -572,5 +579,12 @@ def seed_database():
 
 
 if __name__ == "__main__":
+    if not settings.DEMO_MODE and "--force" not in sys.argv:
+        print(
+            "Seeding skipped: DEMO_MODE is not enabled. The seed creates public demo accounts "
+            "(admin / teacher / student with well-known passwords). Set DEMO_MODE=true for a public "
+            "demo deployment, or pass --force for local development."
+        )
+        sys.exit(0)
     seed_database()
 

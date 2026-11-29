@@ -101,6 +101,11 @@ export const institutionApi = {
     const res = await api.get(`/students/${studentId}`);
     return res.data;
   },
+  reissueClaimCodes: async (payload) => {
+    // payload: { class_id } and/or { admission_numbers: [...] } -> { claim_codes: [...] }
+    const res = await api.post('/institution/roster/claim-codes', payload);
+    return res.data;
+  },
   importRoster: async (studentsList) => {
     // Backend expects { students: [...] } (StudentRosterImport)
     const payload = Array.isArray(studentsList) ? { students: studentsList } : studentsList;

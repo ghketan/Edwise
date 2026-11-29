@@ -1,6 +1,7 @@
 from datetime import date, datetime
 from typing import List, Optional
-from pydantic import BaseModel, ConfigDict, EmailStr
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from backend.app.core.security import validate_password_policy
 
 
 # Academic Session
@@ -41,9 +42,14 @@ class ClassCreate(ClassBase):
 
 class ClassSubjectAssign(BaseModel):
     subject_id: Optional[int] = None
-    name: Optional[str] = None
-    code: Optional[str] = None
-    description: Optional[str] = None
+    name: Optional[str] = Field(None, max_length=100)
+    code: Optional[str] = Field(None, max_length=50)
+    description: Optional[str] = Field(None, max_length=2000)
+
+    @field_validator("code")
+    @classmethod
+    def normalise_code(cls, v: Optional[str]) -> Optional[str]:
+        return v.strip().upper() if v else v
 
 
 class ClassResponse(ClassBase):
@@ -78,7 +84,15 @@ class SubjectBase(BaseModel):
 
 
 class SubjectCreate(SubjectBase):
-    pass
+    # Request-only constraints (SubjectBase is also the response model).
+    name: str = Field(..., min_length=1, max_length=100)
+    code: str = Field(..., min_length=1, max_length=50)
+    description: Optional[str] = Field(None, max_length=2000)
+
+    @field_validator("code")
+    @classmethod
+    def normalise_code(cls, v: str) -> str:
+        return v.strip().upper()
 
 
 class SubjectResponse(SubjectBase):
@@ -100,7 +114,15 @@ class TeacherBase(BaseModel):
 class TeacherCreate(TeacherBase):
     user_id: Optional[int] = None
     create_user_account: bool = False
-    initial_password: Optional[str] = "Teacher@123"
+    # Optional. When omitted a random one-time password is generated and returned once in the response.
+    initial_password: Optional[str] = Field(None, max_length=128)
+
+    @field_validator("initial_password")
+    @classmethod
+    def validate_initial_password(cls, v: Optional[str]) -> Optional[str]:
+        if v:
+            validate_password_policy(v)
+        return v or None
 
 
 class TeacherResponse(TeacherBase):
@@ -109,6 +131,11 @@ class TeacherResponse(TeacherBase):
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class TeacherCreateResponse(TeacherResponse):
+    # Only present in the response to the creation request, and only when the server generated it.
+    initial_password: Optional[str] = None
 
 
 # Student
@@ -128,17 +155,38 @@ class StudentCreate(StudentBase):
 
 
 class StudentRosterItem(BaseModel):
-    admission_number: str
-    full_name: str
+    admission_number: str = Field(..., min_length=1, max_length=50)
+    full_name: str = Field(..., min_length=1, max_length=150)
     class_id: int
     section_id: Optional[int] = None
-    gender: Optional[str] = None
-    contact_email: Optional[str] = None
-    contact_phone: Optional[str] = None
+    gender: Optional[str] = Field(None, max_length=20)
+    contact_email: Optional[str] = Field(None, max_length=255)
+    contact_phone: Optional[str] = Field(None, max_length=50)
 
 
 class StudentRosterImport(BaseModel):
-    students: List[StudentRosterItem]
+    students: List[StudentRosterItem] = Field(..., max_length=2000)
+
+
+class ClaimCodeItem(BaseModel):
+    admission_number: str
+    full_name: str
+    class_id: int
+    claim_code: str
+
+
+class RosterImportResponse(BaseModel):
+    imported: int
+    skipped: int
+    errors: List[dict] = []
+    # One-time codes for the newly imported students. They are NOT stored in readable form and
+    # cannot be shown again; hand them out now (or re-issue them later).
+    claim_codes: List[ClaimCodeItem] = []
+
+
+class ReissueClaimCodesRequest(BaseModel):
+    class_id: Optional[int] = None
+    admission_numbers: Optional[List[str]] = Field(None, max_length=2000)
 
 
 class StudentResponse(StudentBase):

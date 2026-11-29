@@ -1,7 +1,64 @@
 import React, { useState, useEffect } from 'react';
 import { institutionApi } from '../../api/institution';
 import { extractApiError } from '../../utils/format';
-import { Users, Upload, UserPlus, CheckCircle, AlertTriangle, AlertCircle } from 'lucide-react';
+import { Users, Upload, UserPlus, CheckCircle, AlertTriangle, AlertCircle, KeyRound, Download } from 'lucide-react';
+
+const MAX_ROSTER_ROWS = 2000;
+
+// Minimal CSV line parser: handles quoted fields ("Doe, John") and doubled quotes. Fields that span
+// several lines are not supported.
+function parseCsvLine(line) {
+  const out = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (line[i + 1] === '"') {
+          cur += '"';
+          i++;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cur += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      out.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  out.push(cur.trim());
+  return out;
+}
+
+// Prevent spreadsheet formula injection when the codes sheet is opened in Excel.
+const csvCell = (v) => {
+  let s = String(v ?? '');
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return `"${s.replace(/"/g, '""')}"`;
+};
+
+function downloadCodesCsv(rows, classNameById) {
+  const header = ['Admission No', 'Student Name', 'Class', 'Claim Code'];
+  const lines = [header.map(csvCell).join(',')].concat(
+    rows.map((r) => [r.admission_number, r.full_name, classNameById[r.class_id] || r.class_id, r.claim_code].map(csvCell).join(','))
+  );
+  const blob = new Blob([lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const url = window.URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'claim_codes.csv';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.URL.revokeObjectURL(url);
+}
 
 export default function RosterImport() {
   const [students, setStudents] = useState([]);
@@ -23,6 +80,10 @@ export default function RosterImport() {
   const [csvText, setCsvText] = useState('');
   const [previewRows, setPreviewRows] = useState([]);
   const [parseErrors, setParseErrors] = useState([]);
+
+  // One-time claim codes returned by an import / re-issue. Held in memory only; shown once.
+  const [issuedCodes, setIssuedCodes] = useState([]);
+  const [reissuing, setReissuing] = useState(false);
 
   useEffect(() => {
     loadData();
@@ -60,7 +121,15 @@ export default function RosterImport() {
         contact_email: newStudent.contact_email.trim() || null,
       }];
       const res = await institutionApi.importRoster(payload);
-      setMsg({ text: res.message || `Student ${newStudent.full_name} added to roster!`, type: 'success' });
+      if (Array.isArray(res.claim_codes) && res.claim_codes.length > 0) {
+        setIssuedCodes((prev) => [...res.claim_codes, ...prev]);
+      }
+      const problem = (res.errors && res.errors[0]?.error) || (res.skipped > 0 ? 'this admission number already exists' : '');
+      setMsg(
+        problem && res.imported === 0
+          ? { text: `Student not added: ${problem}.`, type: 'error' }
+          : { text: `Student ${newStudent.full_name} added. Give them the claim code shown below.`, type: 'success' }
+      );
       setNewStudent({
         admission_number: '',
         full_name: '',
@@ -80,7 +149,7 @@ export default function RosterImport() {
 
     if (!csvText.trim()) return;
 
-    const lines = csvText.trim().split('\n');
+    const lines = csvText.replace(/^\uFEFF/, '').trim().split(/\r?\n/);
     const rows = [];
     const errors = [];
 
@@ -89,7 +158,7 @@ export default function RosterImport() {
       const trimmed = line.trim();
       if (!trimmed || trimmed.startsWith('#')) return;
 
-      const cols = trimmed.split(',').map((c) => c.trim());
+      const cols = parseCsvLine(trimmed);
       if (cols.length < 3) {
         errors.push(`Row ${index + 1}: Insufficient columns (must have admission_no, full_name, class_id)`);
         return;
@@ -111,6 +180,9 @@ export default function RosterImport() {
       });
     });
 
+    if (rows.length > MAX_ROSTER_ROWS) {
+      errors.push(`Too many rows (${rows.length}). Import at most ${MAX_ROSTER_ROWS} students at a time.`);
+    }
     setParseErrors(errors);
     setPreviewRows(rows);
   };
@@ -124,12 +196,47 @@ export default function RosterImport() {
 
     try {
       const res = await institutionApi.importRoster(previewRows);
-      setMsg({ text: res.message || `Successfully imported ${previewRows.length} students!`, type: 'success' });
+      if (Array.isArray(res.claim_codes)) setIssuedCodes(res.claim_codes);
+      const rejected = Array.isArray(res.errors) ? res.errors.length : 0;
+      setMsg({
+        text:
+          `Imported ${res.imported ?? 0} students` +
+          (res.skipped ? `, skipped ${res.skipped} already on the roster` : '') +
+          (rejected ? `, rejected ${rejected} rows (${res.errors.slice(0, 3).map((e) => `row ${e.row}: ${e.error}`).join('; ')})` : '') +
+          '. Claim codes are shown below - they cannot be shown again.',
+        type: rejected && !res.imported ? 'error' : 'success',
+      });
       setCsvText('');
       setPreviewRows([]);
       loadData();
     } catch (err) {
       setMsg({ text: extractApiError(err, 'Import failed.'), type: 'error' });
+    }
+  };
+
+  const classNameById = Object.fromEntries(classes.map((c) => [c.id, c.name]));
+
+  const handleReissue = async () => {
+    if (!selectedClass) {
+      setMsg({ text: 'Choose a class in the filter first.', type: 'error' });
+      return;
+    }
+    if (!window.confirm('Issue NEW claim codes for every student in this class who has not claimed an account yet? Their old codes stop working.')) {
+      return;
+    }
+    setReissuing(true);
+    try {
+      const res = await institutionApi.reissueClaimCodes({ class_id: parseInt(selectedClass, 10) });
+      const codes = Array.isArray(res.claim_codes) ? res.claim_codes : [];
+      setIssuedCodes(codes);
+      setMsg({
+        text: codes.length ? `Issued ${codes.length} new claim codes. They are shown below and cannot be shown again.` : 'Every student in this class has already claimed an account.',
+        type: 'success',
+      });
+    } catch (err) {
+      setMsg({ text: extractApiError(err, 'Could not re-issue claim codes.'), type: 'error' });
+    } finally {
+      setReissuing(false);
     }
   };
 
@@ -154,6 +261,59 @@ export default function RosterImport() {
         >
           {msg.type === 'success' ? <CheckCircle className="w-4 h-4 shrink-0" /> : <AlertCircle className="w-4 h-4 shrink-0" />}
           <span>{msg.text}</span>
+        </div>
+      )}
+
+      {issuedCodes.length > 0 && (
+        <div className="bg-amber-50 border border-amber-300 rounded-xl p-5 shadow-sm">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
+            <div className="flex items-center gap-2 text-amber-900">
+              <KeyRound className="w-4 h-4" />
+              <h2 className="font-semibold text-sm">One-time claim codes ({issuedCodes.length})</h2>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => downloadCodesCsv(issuedCodes, classNameById)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-amber-600 hover:bg-amber-700 text-white"
+              >
+                <Download className="w-3.5 h-3.5" /> Download CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => setIssuedCodes([])}
+                className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-amber-400 text-amber-900 hover:bg-amber-100"
+              >
+                I have saved them
+              </button>
+            </div>
+          </div>
+          <p className="text-xs text-amber-900 mb-3">
+            Give each student their own code (printed or in person). The codes are stored only in scrambled form,
+            so this is the only time they can be displayed; lost codes can be re-issued from the class filter below.
+          </p>
+          <div className="overflow-x-auto max-h-72 overflow-y-auto">
+            <table className="min-w-full text-xs">
+              <thead className="text-left text-amber-900">
+                <tr>
+                  <th className="py-1.5 px-2 font-semibold">Admission No.</th>
+                  <th className="py-1.5 px-2 font-semibold">Name</th>
+                  <th className="py-1.5 px-2 font-semibold">Class</th>
+                  <th className="py-1.5 px-2 font-semibold">Claim code</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-amber-200">
+                {issuedCodes.map((c) => (
+                  <tr key={c.admission_number}>
+                    <td className="py-1.5 px-2 font-mono">{c.admission_number}</td>
+                    <td className="py-1.5 px-2">{c.full_name}</td>
+                    <td className="py-1.5 px-2">{classNameById[c.class_id] || c.class_id}</td>
+                    <td className="py-1.5 px-2 font-mono font-bold tracking-wider">{c.claim_code}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
@@ -325,6 +485,15 @@ export default function RosterImport() {
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleReissue}
+              disabled={reissuing || !selectedClass}
+              title={selectedClass ? 'New claim codes for unclaimed students in this class' : 'Choose a class first'}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              <KeyRound className="w-3.5 h-3.5" /> {reissuing ? 'Issuing…' : 'Re-issue codes'}
+            </button>
             <span className="text-xs text-slate-500 font-medium">Filter Class:</span>
             <select
               value={selectedClass}

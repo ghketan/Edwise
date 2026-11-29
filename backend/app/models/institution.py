@@ -117,6 +117,8 @@ class Student(Base, TimestampMixin):
     contact_email = Column(String(255), nullable=True)
     contact_phone = Column(String(50), nullable=True)
     is_roster_claimed = Column(Boolean, default=False, nullable=False)
+    # bcrypt hash of the one-time claim code handed to the student by the school; NULL = cannot be claimed yet.
+    claim_code_hash = Column(String(255), nullable=True)
     is_synthetic = Column(Boolean, default=False, nullable=False)  # R-015 labeling
 
     user = relationship("User", back_populates="student_profile")

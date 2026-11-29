@@ -1,8 +1,5 @@
-from datetime import datetime, timezone
 import os
-import re
 from typing import List, Optional
-import uuid
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy import or_
@@ -17,6 +14,7 @@ from backend.app.api.deps import (
 )
 from backend.app.core.config import settings
 from backend.app.core.exceptions import ForbiddenError, NotFoundError, ValidationError
+from backend.app.core.uploads import content_matches_extension, make_stored_name, read_limited
 from backend.app.models.academics import Assignment, Submission
 from backend.app.models.institution import ClassSubjectTeacher, Enrollment, Student
 from backend.app.models.user import User, UserRole
@@ -34,6 +32,22 @@ from backend.app.services.academics_service import (
 )
 
 router = APIRouter(prefix="/assignments", tags=["Assignments"])
+
+INTERNAL_FILE_PREFIX = "/api/v1/assignments/files/"
+
+
+def _assert_student_can_submit(db: Session, student: Student, assignment: Assignment) -> None:
+    """Student must belong to the assignment's class and, when the assignment targets one, its section."""
+    enr = db.query(Enrollment).filter(
+        Enrollment.student_id == student.id,
+        Enrollment.session_id == assignment.session_id
+    ).first()
+    class_id = enr.class_id if enr else student.class_id
+    section_id = enr.section_id if enr and enr.section_id is not None else student.section_id
+    if class_id != assignment.class_id:
+        raise ForbiddenError("Student is not enrolled in the class for this assignment")
+    if assignment.section_id is not None and section_id is not None and section_id != assignment.section_id:
+        raise ForbiddenError("This assignment is for a different section")
 
 
 @router.post("", response_model=AssignmentResponse)
@@ -171,14 +185,10 @@ def api_submit_assignment(
         raise NotFoundError("Assignment not found")
 
     student = current_user.student_profile
-    # Verify student is in this assignment's class
-    enr = db.query(Enrollment).filter(
-        Enrollment.student_id == student.id,
-        Enrollment.session_id == assignment.session_id,
-        Enrollment.class_id == assignment.class_id
-    ).first()
-    if not enr and student.class_id != assignment.class_id:
-        raise ForbiddenError("Student is not enrolled in the class for this assignment")
+    _assert_student_can_submit(db, student, assignment)
+
+    if submission_in.attachment_url and submission_in.attachment_url.lower().startswith("/api/"):
+        raise ValidationError("attachment_url must be an external http(s) link; use the file upload to attach a file")
 
     submission_in.assignment_id = assignment_id
     return submit_assignment(
@@ -196,7 +206,7 @@ ALLOWED_SUBMISSION_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".doc
 def api_submit_assignment_file(
     assignment_id: int,
     file: UploadFile = File(...),
-    content: Optional[str] = Form(None),
+    content: Optional[str] = Form(None, max_length=10000),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_student)
 ):
@@ -211,13 +221,7 @@ def api_submit_assignment_file(
         raise NotFoundError("Assignment not found")
 
     student = current_user.student_profile
-    enr = db.query(Enrollment).filter(
-        Enrollment.student_id == student.id,
-        Enrollment.session_id == assignment.session_id,
-        Enrollment.class_id == assignment.class_id
-    ).first()
-    if not enr and student.class_id != assignment.class_id:
-        raise ForbiddenError("Student is not enrolled in the class for this assignment")
+    _assert_student_can_submit(db, student, assignment)
 
     raw_name = os.path.basename(file.filename or "submission")
     _, ext = os.path.splitext(raw_name)
@@ -226,28 +230,22 @@ def api_submit_assignment_file(
             f"Invalid file extension '{ext or 'none'}'. Allowed extensions: {sorted(ALLOWED_SUBMISSION_EXTENSIONS)}"
         )
 
-    file_bytes = file.file.read()
+    file_bytes = read_limited(file.file, settings.MAX_UPLOAD_BYTES)
     if not file_bytes:
         raise ValidationError("Uploaded assignment file is empty")
+    if not content_matches_extension(ext, file_bytes):
+        raise ValidationError("The file content does not match its extension")
 
     upload_dir = os.path.join(settings.BASE_DIR, "uploads", "assignments")
     os.makedirs(upload_dir, exist_ok=True)
-    safe_base = re.sub(r"[^a-zA-Z0-9._-]", "_", raw_name)
-    while ".." in safe_base:
-        safe_base = safe_base.replace("..", "_")
-
-    filename = f"{int(datetime.now(timezone.utc).timestamp())}_{uuid.uuid4().hex[:8]}_{safe_base}"
+    filename = make_stored_name(raw_name)
     file_path = os.path.join(upload_dir, filename)
 
     with open(file_path, "wb") as buffer:
         buffer.write(file_bytes)
 
-    attachment_url = f"/api/v1/assignments/files/{filename}"
-    submission_in = SubmissionCreate(
-        assignment_id=assignment_id,
-        content=content or None,
-        attachment_url=attachment_url
-    )
+    submission_in = SubmissionCreate(assignment_id=assignment_id, content=content or None)
+    submission_in.attachment_url = f"{INTERNAL_FILE_PREFIX}{filename}"  # server-generated, bypasses client validation
 
     return submit_assignment(
         db=db,
@@ -274,7 +272,9 @@ def api_get_assignment_file(
     if not os.path.isfile(file_path):
         raise NotFoundError("Submission file not found")
 
-    submission = db.query(Submission).filter(Submission.attachment_url.like(f"%{safe_filename}")).first()
+    submission = db.query(Submission).filter(
+        Submission.attachment_url == f"{INTERNAL_FILE_PREFIX}{safe_filename}"
+    ).first()
     if not submission:
         raise NotFoundError("Submission file not found")
 
@@ -295,7 +295,7 @@ def api_get_assignment_file(
     else:
         raise ForbiddenError("Access denied")
 
-    return FileResponse(file_path, filename=safe_filename)
+    return FileResponse(file_path, filename=safe_filename, content_disposition_type="attachment")
 
 
 @router.put("/submissions/{submission_id}/grade", response_model=SubmissionResponse)

@@ -3,7 +3,7 @@ import { useAuth } from '../../context/AuthContext';
 import { institutionApi } from '../../api/institution';
 import { academicsApi } from '../../api/academics';
 import AuditModal from '../../components/AuditModal';
-import { extractApiError, getLocalDateString } from '../../utils/format';
+import { extractApiError, getLocalDateString, uploadSizeError } from '../../utils/format';
 import { Plus, Save, CheckCircle, AlertCircle, Upload, FileText, Download } from 'lucide-react';
 
 export default function MarksEntry() {
@@ -762,7 +762,17 @@ export default function MarksEntry() {
               ref={datesheetInputRef}
               type="file"
               accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.csv"
-              onChange={(e) => setDatesheetFile(e.target.files?.[0] || null)}
+              onChange={(e) => {
+                const picked = e.target.files?.[0] || null;
+                const tooBig = uploadSizeError(picked);
+                if (tooBig) {
+                  setMsg({ text: tooBig, type: 'error' });
+                  e.target.value = '';
+                  setDatesheetFile(null);
+                } else {
+                  setDatesheetFile(picked);
+                }
+              }}
               className="text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100 flex-1 min-w-0"
             />
             <button
@@ -795,7 +805,17 @@ export default function MarksEntry() {
               ref={csvInputRef}
               type="file"
               accept=".csv,text/csv"
-              onChange={(e) => setCsvFile(e.target.files?.[0] || null)}
+              onChange={(e) => {
+                const picked = e.target.files?.[0] || null;
+                const tooBig = uploadSizeError(picked, 2);
+                if (tooBig) {
+                  setMsg({ text: tooBig, type: 'error' });
+                  e.target.value = '';
+                  setCsvFile(null);
+                } else {
+                  setCsvFile(picked);
+                }
+              }}
               className="text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-emerald-50 file:text-emerald-700 hover:file:bg-emerald-100 flex-1 min-w-0"
             />
             <input

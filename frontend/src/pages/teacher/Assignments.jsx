@@ -4,6 +4,7 @@ import { institutionApi } from '../../api/institution';
 import { academicsApi } from '../../api/academics';
 import { extractApiError, getLocalDateTimeInput, formatUtcTimestamp } from '../../utils/format';
 import { BookOpen, Plus, CheckCircle, Clock, AlertCircle, Link2, ExternalLink, FileText } from 'lucide-react';
+import AttachmentLink from '../../components/AttachmentLink';
 
 export default function TeacherAssignments() {
   const { teacherProfile, teacherId, activeSession, isAdmin } = useAuth();
@@ -478,14 +479,12 @@ export default function TeacherAssignments() {
                             </td>
                             <td className="py-2.5 px-3">
                               {sub.attachment_url ? (
-                                <a
-                                  href={sub.attachment_url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
+                                <AttachmentLink
+                                  url={sub.attachment_url}
                                   className="inline-flex items-center gap-1 font-semibold text-indigo-600 hover:text-indigo-800 underline text-[11px]"
                                 >
                                   <FileText className="w-3.5 h-3.5" /> View File
-                                </a>
+                                </AttachmentLink>
                               ) : sub.content ? (
                                 <span className="font-mono text-slate-600 text-[11px] truncate max-w-[140px] inline-block">
                                   {sub.content}
@@ -560,14 +559,12 @@ export default function TeacherAssignments() {
                               <FileText className="w-4 h-4 text-indigo-600" />
                               <span>Handwritten File / Attachment</span>
                             </div>
-                            <a
-                              href={activeSub.attachment_url}
-                              target="_blank"
-                              rel="noopener noreferrer"
+                            <AttachmentLink
+                              url={activeSub.attachment_url}
                               className="px-3 py-1 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs rounded-lg inline-flex items-center gap-1 shadow-sm"
                             >
                               Open Handwritten Work <ExternalLink className="w-3 h-3" />
-                            </a>
+                            </AttachmentLink>
                           </div>
                         )}
                       </div>

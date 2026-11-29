@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { academicsApi } from '../../api/academics';
-import { extractApiError, formatUtcTimestamp } from '../../utils/format';
+import { extractApiError, formatUtcTimestamp, uploadSizeError } from '../../utils/format';
 import { BookOpen, Upload, CheckCircle, Clock, AlertCircle, Link2, ExternalLink, FileText, Image } from 'lucide-react';
+import AttachmentLink from '../../components/AttachmentLink';
 
 export default function StudentAssignments() {
   const { studentProfile, studentId, activeSession } = useAuth();
@@ -249,14 +250,15 @@ export default function StudentAssignments() {
                         <Link2 className="w-4 h-4 shrink-0" />
                         <span className="font-semibold text-slate-800">Attachment / Solution Link:</span>
                       </div>
-                      <a
-                        href={currentSubmission.attachment_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
+                      <AttachmentLink
+                        url={currentSubmission.attachment_url}
                         className="inline-flex items-center gap-1 font-mono text-indigo-600 hover:text-indigo-800 underline font-medium truncate max-w-xs"
                       >
-                        {currentSubmission.attachment_url} <ExternalLink className="w-3 h-3" />
-                      </a>
+                        {currentSubmission.attachment_url.startsWith('/api/')
+                          ? 'Download uploaded file'
+                          : currentSubmission.attachment_url}{' '}
+                        <ExternalLink className="w-3 h-3" />
+                      </AttachmentLink>
                     </div>
                   )}
                   <div className="text-[11px] text-slate-400">
@@ -290,7 +292,17 @@ export default function StudentAssignments() {
                       ref={fileInputRef}
                       type="file"
                       accept=".pdf,image/*,.doc,.docx,.txt"
-                      onChange={(e) => setSelectedFile(e.target.files?.[0] || null)}
+                      onChange={(e) => {
+                        const picked = e.target.files?.[0] || null;
+                        const tooBig = uploadSizeError(picked);
+                        if (tooBig) {
+                          setMsg({ text: tooBig, type: 'error' });
+                          e.target.value = '';
+                          setSelectedFile(null);
+                        } else {
+                          setSelectedFile(picked);
+                        }
+                      }}
                       className="block w-full text-xs text-slate-500 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-indigo-600 file:text-white hover:file:bg-indigo-700 cursor-pointer"
                     />
                     {selectedFile && (
