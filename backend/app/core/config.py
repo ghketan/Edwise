@@ -46,6 +46,17 @@ class Settings(BaseSettings):
     # Database
     DATABASE_URL: str = "sqlite:///./edwise.db"
 
+    @field_validator("DATABASE_URL", mode="before")
+    @classmethod
+    def normalize_database_url(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            v = v.strip()
+            if v.startswith("postgres://"):
+                return "postgresql+psycopg2://" + v[len("postgres://"):]
+            if v.startswith("postgresql://"):
+                return "postgresql+psycopg2://" + v[len("postgresql://"):]
+        return v
+
     # Security & JWT
     # No built-in default: in development an ephemeral random key is generated
     # at startup; in production the variable is mandatory (see validator below).
