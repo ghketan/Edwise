@@ -196,9 +196,11 @@ export default function WhatIfSimulatorCard({ subjects = [] }) {
               </div>
             </div>
 
-            <span className={`text-xs font-bold px-3 py-1 rounded-full border ${riskBadgeStyle}`}>
-              {prediction.risk_level}
-            </span>
+            {prediction.risk_level && (
+              <span className={`text-xs font-bold px-3 py-1 rounded-full border ${riskBadgeStyle}`}>
+                {prediction.risk_level}
+              </span>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">

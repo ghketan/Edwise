@@ -14,7 +14,7 @@ import os
 
 # Must be set BEFORE the app is imported: settings and the DB engine are created at import time.
 os.environ["ENVIRONMENT"] = "development"
-os.environ["DATABASE_URL"] = "sqlite:///./test_security.db"
+os.environ["DATABASE_URL"] = "sqlite:///./test_edwise.db"
 os.environ["SECRET_KEY"] = "test-only-" + "k" * 48
 os.environ["DEMO_MODE"] = "false"
 os.environ["TRUSTED_PROXY_HOPS"] = "0"
@@ -46,7 +46,7 @@ def client():
         yield c
     engine.dispose()
     try:
-        os.remove("test_security.db")
+        os.remove("test_edwise.db")
     except OSError:
         pass
 

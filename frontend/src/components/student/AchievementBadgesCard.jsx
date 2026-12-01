@@ -11,8 +11,6 @@ const ICON_MAP = {
 
 export default function AchievementBadgesCard({ badgeData = null }) {
   const badges = Array.isArray(badgeData?.badges) ? badgeData.badges : [];
-  const rank = badgeData?.rank;
-  const totalInClass = badgeData?.total_students_in_class;
 
   return (
     <section className="glass-panel rounded-2xl p-5 shadow-sm min-w-0">
@@ -24,12 +22,7 @@ export default function AchievementBadgesCard({ badgeData = null }) {
           <h2 className="font-bold text-sm text-on-surface">Achievement Badges</h2>
         </div>
 
-        {rank !== null && rank !== undefined && (
-          <span className="text-[11px] font-bold px-3 py-1 rounded-full bg-status-amber-bg text-status-amber-text border border-amber-200 font-mono shadow-xs">
-            Class Rank: #{rank}
-            {totalInClass ? ` of ${totalInClass}` : ''}
-          </span>
-        )}
+        {/* Badges are based on the student's own results only: no class rank or peer comparison is shown. */}
       </div>
 
       {badges.length === 0 ? (

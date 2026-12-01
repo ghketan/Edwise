@@ -11,7 +11,8 @@ from backend.app.api.deps import (
     require_teacher_or_admin,
 )
 from backend.app.models.ml import ModelRegistry
-from backend.app.models.user import User
+from backend.app.core.exceptions import ServiceUnavailableError
+from backend.app.models.user import User, UserRole
 from backend.app.schemas.ml import (
     ClusterExplorationResponse,
     LivePredictInput,
@@ -100,8 +101,18 @@ async def api_predict_live(
     Real-time interactive What-If score simulator across Linear Regression,
     Random Forest, and XGBoost with concurrency capping to prevent memory spikes.
     """
-    async with sim_limit:
-        return await run_in_threadpool(predict_live_simulator, data=payload, db=db)
+    try:
+        await asyncio.wait_for(sim_limit.acquire(), timeout=10)
+    except asyncio.TimeoutError:
+        raise ServiceUnavailableError("The simulator is busy. Please try again in a moment.", retry_after_seconds=10)
+    try:
+        result = await run_in_threadpool(predict_live_simulator, data=payload, db=db)
+    finally:
+        sim_limit.release()
+    if current_user.role == UserRole.STUDENT:
+        # Students get the numbers, not a risk label (risk labels are for teachers' review only).
+        result = result.model_copy(update={"risk_level": None})
+    return result
 
 
 @router.post("/switch-model")

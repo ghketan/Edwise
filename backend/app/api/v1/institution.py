@@ -3,8 +3,10 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from backend.app.api.deps import (
     check_teacher_class_scope,
+    filter_students_for_teacher,
     get_current_user,
     get_db,
+    load_teacher_scope,
     require_admin,
     require_teacher_or_admin,
 )
@@ -216,28 +218,41 @@ def api_reissue_claim_codes(
     )}
 
 
+def _teacher_view(student: Student) -> StudentResponse:
+    """Teachers see who their students are, not how to contact them or how their login is linked."""
+    return StudentResponse.model_validate(student).model_copy(
+        update={"contact_email": None, "contact_phone": None, "user_id": None}
+    )
+
+
 @router.get("/students", response_model=List[StudentResponse])
 def api_get_students(
     class_id: Optional[int] = None,
     section_id: Optional[int] = None,
+    session_id: Optional[int] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_teacher_or_admin)
 ):
     """
-    C-02: Teachers can only view student rosters for classes they teach.
+    C-02: Teachers only see students in the classes AND sections they teach (for the given session,
+    default: the active one), without contact details. Administrators see everything.
     """
     if current_user.role == UserRole.TEACHER:
         if class_id:
-            check_teacher_class_scope(db=db, user=current_user, class_id=class_id, section_id=section_id)
-            return get_students(db, class_id=class_id, section_id=section_id)
+            check_teacher_class_scope(
+                db=db, user=current_user, class_id=class_id, session_id=session_id, section_id=section_id
+            )
+            students = get_students(db, class_id=class_id, section_id=section_id)
         else:
-            assignments = db.query(ClassSubjectTeacher).filter(
-                ClassSubjectTeacher.teacher_id == current_user.teacher_profile.id
-            ).all()
-            allowed_class_ids = list(set(a.class_id for a in assignments))
-            if not allowed_class_ids:
+            class_ids = load_teacher_scope(db, current_user, session_id).class_ids() or set()
+            if not class_ids:
                 return []
-            return db.query(Student).filter(Student.class_id.in_(allowed_class_ids)).all()
+            query = db.query(Student).filter(Student.class_id.in_(class_ids))
+            if section_id:
+                query = query.filter(Student.section_id == section_id)
+            students = query.all()
+        visible = filter_students_for_teacher(db, current_user, students, session_id)
+        return [_teacher_view(st) for st in visible]
 
     return get_students(db, class_id=class_id, section_id=section_id)
 

@@ -107,31 +107,31 @@ export default function SubjectPerformanceDiagnostic({
       }
 
       // Failure Risk Classification
-      let riskLevel = 'Low Risk';
+      let riskLevel = 'On Track';
       let riskColor = 'emerald';
       let studyTime = '45 min/day';
       let needsMoreTime = false;
       let failureAssumptionReason = 'Consistent performance across exam scores and attendance.';
 
       if (assumedScore < 40 || (attPct !== null && attPct < 65)) {
-        riskLevel = 'High Risk of Failure';
+        riskLevel = 'Needs Immediate Attention';
         riskColor = 'rose';
         studyTime = '2.5 to 3.0 hrs/day';
         needsMoreTime = true;
         if (attPct !== null && attPct < 65) {
           failureAssumptionReason = `Critical attendance deficit (${attPct.toFixed(1)}%). Below 65% mandatory threshold.`;
         } else {
-          failureAssumptionReason = `Current projected score (${assumedScore.toFixed(1)}%) is below the minimum 40% passing benchmark.`;
+          failureAssumptionReason = `Current projected score (${assumedScore.toFixed(1)}%) is below the 40% pass mark; extra revision time will help.`;
         }
       } else if (assumedScore < 60 || (attPct !== null && attPct < 75)) {
-        riskLevel = 'Moderate Risk / Warning';
+        riskLevel = 'Needs Attention';
         riskColor = 'amber';
         studyTime = '1.5 hrs/day';
         needsMoreTime = true;
         if (attPct !== null && attPct < 75) {
           failureAssumptionReason = `Attendance is at ${attPct.toFixed(1)}%, below the 75% CBSE safe zone requirement.`;
         } else {
-          failureAssumptionReason = `Projected score of ${assumedScore.toFixed(1)}% requires revision to avoid danger zone.`;
+          failureAssumptionReason = `Projected score of ${assumedScore.toFixed(1)}% needs a little extra revision.`;
         }
       }
 

@@ -8,8 +8,10 @@ from backend.app.api.deps import (
     get_current_user,
     get_db,
     require_teacher_or_admin,
+    teacher_class_limits,
+    teacher_student_subject_ids,
 )
-from backend.app.core.exceptions import NotFoundError
+from backend.app.core.exceptions import NotFoundError, ValidationError
 from backend.app.models.academics import Exam
 from backend.app.models.user import User, UserRole
 from backend.app.schemas.academics import AILessonPlanResponse
@@ -42,9 +44,12 @@ def api_attendance_analytics(
 ):
     """
     R-008, C-01, C-02: Scoped attendance analytics.
-    Unlinked student accounts cannot view institution-wide attendance (C-01).
-    Teachers can only view assigned classes/students (C-02).
+    Students: own data only. Teachers: a student or class they teach, limited to their own subjects
+    and sections (a class_id or student_id is required). Administrators: institution-wide.
     """
+    subject_ids = None
+    student_ids = None
+
     if current_user.role == UserRole.STUDENT:
         if not current_user.student_profile:
             raise NotFoundError("Resource not found or out of scope")
@@ -53,8 +58,12 @@ def api_attendance_analytics(
     elif current_user.role == UserRole.TEACHER:
         if student_id:
             check_student_scope(db=db, user=current_user, student_id=student_id, session_id=session_id)
+            subject_ids = teacher_student_subject_ids(db, current_user, student_id, session_id)
         elif class_id:
             check_teacher_class_scope(db=db, user=current_user, class_id=class_id, session_id=session_id)
+            subject_ids, student_ids = teacher_class_limits(db, current_user, class_id, session_id)
+        else:
+            raise ValidationError("class_id or student_id is required")
     elif student_id:
         check_student_scope(db=db, user=current_user, student_id=student_id, session_id=session_id)
 
@@ -62,7 +71,9 @@ def api_attendance_analytics(
         db=db,
         session_id=session_id,
         class_id=class_id,
-        student_id=student_id
+        student_id=student_id,
+        subject_ids=subject_ids,
+        student_ids=student_ids,
     )
 
 
@@ -100,13 +111,17 @@ def api_student_vs_class_analytics(
 ):
     """
     R-007, R-008, C-02: Student vs Class comparative analytics.
-    Enforces student scope (students see only their own record, teachers only their students).
+    Students see only their own record; teachers see the student's results in the subjects they teach.
     """
     check_student_scope(db=db, user=current_user, student_id=student_id, session_id=session_id)
+    allowed_subjects = None
+    if current_user.role == UserRole.TEACHER:
+        allowed_subjects = teacher_student_subject_ids(db, current_user, student_id, session_id)
     return get_student_vs_class_analytics(
         db=db,
         student_id=student_id,
-        session_id=session_id
+        session_id=session_id,
+        allowed_subject_ids=allowed_subjects,
     )
 
 
@@ -114,20 +129,25 @@ def api_student_vs_class_analytics(
 def api_declining_performance(
     class_id: int,
     session_id: int,
-    min_consecutive_drops: int = Query(2, ge=1),
+    min_consecutive_drops: int = Query(2, ge=1, le=10),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_teacher_or_admin)
 ):
     """
     R-008, C-02, M-08: Detects students whose exam performance has dropped across consecutive assessments.
-    Enforces teacher class scope and validates min_consecutive_drops >= 1.
+    Teachers only see their own subjects and the students in their sections.
     """
     check_teacher_class_scope(db=db, user=current_user, class_id=class_id, session_id=session_id)
+    subjects = students = None
+    if current_user.role == UserRole.TEACHER:
+        subjects, students = teacher_class_limits(db, current_user, class_id, session_id)
     return get_declining_students(
         db=db,
         session_id=session_id,
         class_id=class_id,
-        min_consecutive_drops=min_consecutive_drops
+        min_consecutive_drops=min_consecutive_drops,
+        allowed_subject_ids=subjects,
+        allowed_student_ids=students,
     )
 
 
@@ -139,11 +159,20 @@ def api_ai_lesson_plan(
     current_user: User = Depends(require_teacher_or_admin)
 ):
     """
-    AI Remedial Lesson Plan Generator: analyzes class assessment distributions,
-    identifies lowest performing subject, and builds a targeted weekly remediation schedule.
+    Remedial lesson plan generator (rule-based): analyses recorded marks, picks the lowest performing
+    subject and builds a weekly schedule. Teachers get a plan from their own subjects and sections only.
     """
     check_teacher_class_scope(db=db, user=current_user, class_id=class_id, session_id=session_id)
-    return generate_ai_lesson_plan(db=db, class_id=class_id, session_id=session_id)
+    subjects = students = None
+    if current_user.role == UserRole.TEACHER:
+        subjects, students = teacher_class_limits(db, current_user, class_id, session_id)
+    return generate_ai_lesson_plan(
+        db=db,
+        class_id=class_id,
+        session_id=session_id,
+        allowed_subject_ids=subjects,
+        allowed_student_ids=students,
+    )
 
 
 @router.get("/student-badges/{student_id}", response_model=StudentBadgesResponse)
@@ -154,8 +183,7 @@ def api_student_badges(
     current_user: User = Depends(get_current_user)
 ):
     """
-    Student Achievement Badges: computes earned badges and class rank without exposing peer PII.
+    Student achievement badges, computed from the student's own results only (no rank, no peer comparison).
     """
     check_student_scope(db=db, user=current_user, student_id=student_id, session_id=session_id)
     return get_student_badges(db=db, student_id=student_id, session_id=session_id)
-

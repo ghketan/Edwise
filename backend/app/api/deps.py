@@ -7,8 +7,9 @@ from backend.app.core.database import get_db
 from backend.app.core.exceptions import ForbiddenError, NotFoundError, UnauthorizedError
 from backend.app.core.logging import request_id_ctx, user_id_ctx
 from backend.app.core.rate_limit import extract_client_ip
+from backend.app.core.scope import TeacherScope
 from backend.app.core.security import decode_token
-from backend.app.models.institution import ClassSubjectTeacher, Enrollment, Student, Teacher
+from backend.app.models.institution import AcademicSession, ClassSubjectTeacher, Enrollment, Student, Teacher
 from backend.app.models.user import User, UserRole
 
 security = HTTPBearer(auto_error=False)
@@ -101,6 +102,106 @@ require_teacher_or_admin = require_roles(UserRole.TEACHER, UserRole.ADMINISTRATO
 require_student = require_roles(UserRole.STUDENT)
 
 
+def get_active_session_id(db: Session) -> Optional[int]:
+    row = db.query(AcademicSession.id).filter(AcademicSession.is_active.is_(True)).first()
+    return row[0] if row else None
+
+
+def load_teacher_scope(db: Session, user: User, session_id: Optional[int] = None) -> TeacherScope:
+    """
+    What this user may see in one academic session (see core/scope.py for the rules).
+    session_id=None means the active session; if there is no active session all sessions count.
+    """
+    if user.role == UserRole.ADMINISTRATOR:
+        return TeacherScope.admin()
+    if user.role != UserRole.TEACHER or not user.teacher_profile:
+        return TeacherScope.from_rows([])
+    effective_session = session_id or get_active_session_id(db)
+    query = db.query(
+        ClassSubjectTeacher.class_id, ClassSubjectTeacher.subject_id, ClassSubjectTeacher.section_id
+    ).filter(ClassSubjectTeacher.teacher_id == user.teacher_profile.id)
+    if effective_session:
+        query = query.filter(ClassSubjectTeacher.session_id == effective_session)
+    return TeacherScope.from_rows([(c, sub, sec) for c, sub, sec in query.all()])
+
+
+def teacher_student_subject_ids(
+    db: Session, user: User, student_id: int, session_id: Optional[int] = None
+) -> Optional[set]:
+    """
+    Subjects whose data this user may see for one student. None = every subject (administrators).
+    A teacher gets only the subjects they teach to that student's class and section.
+    """
+    if user.role == UserRole.ADMINISTRATOR:
+        return None
+    effective_session = session_id or get_active_session_id(db)
+    class_id, section_id = get_student_class_section(db, student_id, effective_session)
+    return load_teacher_scope(db, user, session_id).subjects_for_student(class_id, section_id)
+
+
+def filter_students_for_teacher(
+    db: Session, user: User, students: list, session_id: Optional[int] = None
+) -> list:
+    """Keep only students the teacher teaches (their class AND section); administrators see all."""
+    scope = load_teacher_scope(db, user, session_id)
+    if scope.unrestricted or not students:
+        return students
+    effective_session = session_id or get_active_session_id(db)
+    enrollments = {}
+    if effective_session:
+        for e in db.query(Enrollment).filter(
+            Enrollment.session_id == effective_session,
+            Enrollment.student_id.in_([st.id for st in students]),
+        ).all():
+            enrollments[e.student_id] = e
+    visible = []
+    for st in students:
+        e = enrollments.get(st.id)
+        class_id = e.class_id if e else st.class_id
+        section_id = e.section_id if e and e.section_id is not None else st.section_id
+        if scope.covers_student(class_id, section_id):
+            visible.append(st)
+    return visible
+
+
+def student_ids_in_sections(
+    db: Session, class_id: int, section_ids: Optional[set], session_id: Optional[int] = None
+) -> Optional[set]:
+    """
+    Ids of the students sitting in the given sections of a class for a session.
+    section_ids=None means "all sections" and returns None (no restriction needed).
+    Students without an enrollment row for the session are placed by their own class/section.
+    """
+    if section_ids is None:
+        return None
+    if not section_ids:
+        return set()
+    effective_session = session_id or get_active_session_id(db)
+    ids = set()
+    enrolled_any = set()
+    if effective_session:
+        for e in db.query(Enrollment).filter(Enrollment.session_id == effective_session).all():
+            enrolled_any.add(e.student_id)
+            if e.class_id == class_id and e.section_id in section_ids:
+                ids.add(e.student_id)
+    for st in db.query(Student).filter(Student.class_id == class_id, Student.section_id.in_(list(section_ids))).all():
+        if st.id not in enrolled_any:
+            ids.add(st.id)
+    return ids
+
+
+def teacher_class_limits(db: Session, user: User, class_id: int, session_id: Optional[int] = None):
+    """
+    (subject ids, student ids) a user may see in a class. Both None for administrators = unrestricted.
+    A teacher gets the subjects they teach in that class and the students in the sections they teach.
+    """
+    scope = load_teacher_scope(db, user, session_id)
+    return (
+        scope.subjects_for_class(class_id),
+        student_ids_in_sections(db, class_id, scope.sections_for_class(class_id), session_id),
+    )
+
+
 def check_teacher_scope(
     db: Session,
     user: User,
@@ -160,8 +261,10 @@ def check_teacher_class_scope(
         ClassSubjectTeacher.teacher_id == user.teacher_profile.id,
         ClassSubjectTeacher.class_id == class_id
     )
-    if session_id:
-        query = query.filter(ClassSubjectTeacher.session_id == session_id)
+    # No session given -> the active session (an assignment from a past session no longer grants access).
+    effective_session = session_id or get_active_session_id(db)
+    if effective_session:
+        query = query.filter(ClassSubjectTeacher.session_id == effective_session)
     if section_id is not None:
         query = query.filter(
             (ClassSubjectTeacher.section_id == section_id) | (ClassSubjectTeacher.section_id.is_(None))
@@ -313,30 +416,17 @@ def check_student_scope(
         if not user.teacher_profile:
             raise NotFoundError("Resource not found or out of scope")
 
-        # Find student's class and section
         student = db.query(Student).filter(Student.id == student_id).first()
         if not student:
             raise NotFoundError("Resource not found or out of scope")
 
-        # If session_id provided, check enrollment class/section
-        class_id = student.class_id
-        section_id = student.section_id
-        if session_id:
-            enrollment = db.query(Enrollment).filter(
-                Enrollment.student_id == student_id,
-                Enrollment.session_id == session_id
-            ).first()
-            if enrollment:
-                class_id = enrollment.class_id
-                section_id = enrollment.section_id if enrollment.section_id is not None else student.section_id
-
-        # Verify teacher teaches this class and section
-        return check_teacher_class_scope(
-            db=db,
-            user=user,
-            class_id=class_id,
-            session_id=session_id,
-            section_id=section_id
-        )
+        # The teacher must teach the student's class AND section in that session (any subject).
+        # A student without a section is only covered by a class-wide assignment.
+        effective_session = session_id or get_active_session_id(db)
+        class_id, section_id = get_student_class_section(db, student_id, effective_session)
+        scope = load_teacher_scope(db, user, session_id)
+        if not scope.covers_student(class_id, section_id):
+            raise NotFoundError("Resource not found or out of scope")
+        return True
 
     raise NotFoundError("Resource not found or out of scope")

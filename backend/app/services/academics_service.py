@@ -1,6 +1,6 @@
 from datetime import date, datetime, timezone
 from decimal import Decimal
-from typing import List, Optional
+from typing import List, Optional, Set
 import math
 import numpy as np
 from sqlalchemy.orm import Session
@@ -824,8 +824,14 @@ def calculate_attendance_goal(
 def generate_ai_lesson_plan(
     db: Session,
     class_id: int,
-    session_id: int
+    session_id: int,
+    allowed_subject_ids: Optional[Set[int]] = None,
+    allowed_student_ids: Optional[Set[int]] = None,
 ) -> AILessonPlanResponse:
+    """
+    Rule-based remedial plan from the class's recorded marks. allowed_subject_ids / allowed_student_ids
+    restrict the data to a teacher's own subjects and sections (None = unrestricted).
+    """
     acad_session = db.query(AcademicSession).filter(AcademicSession.id == session_id).first()
     if not acad_session:
         raise NotFoundError("Academic session not found")
@@ -834,26 +840,36 @@ def generate_ai_lesson_plan(
     if not cls_obj:
         raise NotFoundError("Class not found in this academic session")
 
-    exams = db.query(Exam).filter(Exam.class_id == class_id, Exam.session_id == session_id).all()
-    subject_scores = {}
+    exam_query = db.query(Exam).filter(Exam.class_id == class_id, Exam.session_id == session_id)
+    if allowed_subject_ids is not None:
+        exam_query = exam_query.filter(Exam.subject_id.in_(list(allowed_subject_ids)))
+    exams = exam_query.all()
+    subject_names = {sub.id: sub.name for sub in db.query(Subject).all()}
+    exam_by_id = {ex.id: ex for ex in exams}
 
-    for exam in exams:
-        subj = db.query(Subject).filter(Subject.id == exam.subject_id).first()
-        s_name = subj.name if subj else f"Subject #{exam.subject_id}"
-        marks = db.query(Mark).filter(Mark.exam_id == exam.id, Mark.score.isnot(None), Mark.is_absent.is_(False)).all()
-        if marks and exam.max_marks > 0:
-            pcts = [(m.score / exam.max_marks) * 100 for m in marks]
-            if s_name not in subject_scores:
-                subject_scores[s_name] = []
-            subject_scores[s_name].extend(pcts)
+    subject_scores = {}
+    if exam_by_id:
+        mark_query = db.query(Mark).filter(
+            Mark.exam_id.in_(list(exam_by_id.keys())),
+            Mark.score.isnot(None),
+            Mark.is_absent.is_(False),
+        )
+        if allowed_student_ids is not None:
+            mark_query = mark_query.filter(Mark.student_id.in_(list(allowed_student_ids)))
+        for m in mark_query.all():
+            exam = exam_by_id[m.exam_id]
+            if exam.max_marks <= 0:
+                continue
+            s_name = subject_names.get(exam.subject_id, f"Subject #{exam.subject_id}")
+            subject_scores.setdefault(s_name, []).append((m.score / exam.max_marks) * 100)
 
     if not subject_scores:
-        focus_subj = "Mathematics"
-        avg = 68.0
-    else:
-        subject_averages = {s: round(float(np.mean(vals)), 1) for s, vals in subject_scores.items()}
-        sorted_subjs = sorted(subject_averages.items(), key=lambda x: x[1])
-        focus_subj, avg = sorted_subjs[0]
+        # Never invent numbers: without recorded marks there is nothing to base a plan on.
+        raise ValidationError("No marks have been recorded yet for this class, so a lesson plan cannot be generated.")
+
+    subject_averages = {name: round(float(np.mean(vals)), 1) for name, vals in subject_scores.items()}
+    sorted_subjs = sorted(subject_averages.items(), key=lambda x: x[1])
+    focus_subj, avg = sorted_subjs[0]
 
     status = "Challenging" if avg < 65.0 else ("Moderate" if avg < 78.0 else "High Performance")
 

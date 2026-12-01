@@ -1,6 +1,6 @@
 import io
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Optional, Set
 from xml.sax.saxutils import escape as xml_escape
 import openpyxl
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
@@ -27,7 +27,8 @@ def generate_student_report_pdf(
     db: Session,
     student_id: int,
     session_id: int,
-    requester_role: Optional[str] = None
+    requester_role: Optional[str] = None,
+    allowed_subject_ids: Optional[Set[int]] = None
 ) -> io.BytesIO:
     """
     R-013, UI-007, H-07: Generates PDF Student Report Card using ReportLab.
@@ -41,7 +42,9 @@ def generate_student_report_pdf(
     session_obj = db.query(AcademicSession).filter(AcademicSession.id == session_id).first()
     session_name = session_obj.name if session_obj else "Academic Session"
 
-    analytics = get_student_vs_class_analytics(db, student_id=student_id, session_id=session_id)
+    analytics = get_student_vs_class_analytics(
+        db, student_id=student_id, session_id=session_id, allowed_subject_ids=allowed_subject_ids
+    )
 
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(buffer, pagesize=letter, rightMargin=36, leftMargin=36, topMargin=36, bottomMargin=36)
@@ -125,6 +128,12 @@ def generate_student_report_pdf(
         ("LEFTPADDING", (0, 0), (-1, -1), 8),
     ]))
     elements.append(meta_table)
+    if allowed_subject_ids is not None:
+        elements.append(Spacer(1, 6))
+        elements.append(Paragraph(
+            "<i>Limited view: only the subjects taught by the requesting teacher are included.</i>",
+            styles["Normal"],
+        ))
     elements.append(Spacer(1, 16))
 
     # Exam performance table
@@ -136,8 +145,8 @@ def generate_student_report_pdf(
         score_str = "Absent" if ex.is_absent else (f"{ex.score:.1f}" if ex.score is not None else "Pending")
         pct_str = f"{ex.percentage:.1f}%" if ex.percentage is not None else "-"
         table_data.append([
-            xml_escape(ex.exam_name),
-            xml_escape(ex.subject_name),
+            ex.exam_name,
+            ex.subject_name,
             str(ex.date),
             score_str,
             f"{ex.max_marks:.0f}",
@@ -170,7 +179,8 @@ def generate_student_report_excel(
     db: Session,
     student_id: int,
     session_id: int,
-    requester_role: Optional[str] = None
+    requester_role: Optional[str] = None,
+    allowed_subject_ids: Optional[Set[int]] = None
 ) -> io.BytesIO:
     """
     R-013, UI-007, H-07, M-07: Generates Excel Student Report Card using openpyxl.
@@ -182,7 +192,9 @@ def generate_student_report_excel(
 
     session_obj = db.query(AcademicSession).filter(AcademicSession.id == session_id).first()
     session_name = session_obj.name if session_obj else "Academic Session"
-    analytics = get_student_vs_class_analytics(db, student_id=student_id, session_id=session_id)
+    analytics = get_student_vs_class_analytics(
+        db, student_id=student_id, session_id=session_id, allowed_subject_ids=allowed_subject_ids
+    )
 
     wb = openpyxl.Workbook()
     ws = wb.active
@@ -233,6 +245,11 @@ def generate_student_report_excel(
         for col in ["A", "D"]:
             ws[f"{col}{r}"].font = Font(bold=True)
 
+    if allowed_subject_ids is not None:
+        current_row += 1
+        ws[f"A{current_row}"] = "Limited view: only the subjects taught by the requesting teacher are included."
+        ws[f"A{current_row}"].font = Font(italic=True)
+
     current_row += 2
     # Exam Table Header
     headers = ["Exam Name", "Subject", "Date", "Score", "Max Marks", "Percentage", "Class Avg"]
@@ -278,7 +295,9 @@ def generate_class_report_excel(
     class_id: int,
     session_id: int,
     section_id: Optional[int] = None,
-    requester_role: Optional[str] = None
+    requester_role: Optional[str] = None,
+    allowed_subject_ids: Optional[Set[int]] = None,
+    allowed_student_ids: Optional[Set[int]] = None
 ) -> io.BytesIO:
     """
     R-013, UI-007, H-07, M-07: Generates Class Performance Summary Excel with formula protection and demo disclaimers.
@@ -295,6 +314,9 @@ def generate_class_report_excel(
         enr_query = enr_query.filter(Enrollment.section_id == section_id)
 
     enrollments = enr_query.all()
+    if allowed_student_ids is not None:
+        # A teacher's export only contains the students in the sections they teach.
+        enrollments = [e for e in enrollments if e.student_id in allowed_student_ids]
 
     wb = openpyxl.Workbook()
     ws = wb.active
@@ -317,6 +339,12 @@ def generate_class_report_excel(
         cell.fill = PatternFill(start_color="FEF3C7", end_color="FEF3C7", fill_type="solid")
         cell.alignment = Alignment(horizontal="center")
 
+    if allowed_subject_ids is not None:
+        current_row += 1
+        ws.merge_cells(f"A{current_row}:F{current_row}")
+        ws[f"A{current_row}"] = "Limited view: only the subjects and sections taught by the requesting teacher are included."
+        ws[f"A{current_row}"].font = Font(italic=True)
+
     current_row += 2
     headers = ["Roll No", "Admission No", "Student Name", "Attendance %", "Overall Score %", "Status"]
     for col_idx, header in enumerate(headers, 1):
@@ -326,9 +354,16 @@ def generate_class_report_excel(
         cell.font = Font(color="FFFFFF", bold=True)
         cell.alignment = Alignment(horizontal="center")
 
+    shared_cache: dict = {}  # class-wide numbers are computed once, not once per student
     for enr in enrollments:
         student = enr.student
-        analytics = get_student_vs_class_analytics(db, student_id=student.id, session_id=session_id)
+        analytics = get_student_vs_class_analytics(
+            db,
+            student_id=student.id,
+            session_id=session_id,
+            allowed_subject_ids=allowed_subject_ids,
+            cache=shared_cache,
+        )
         ws.append([
             sanitize_excel_cell(enr.roll_number or "-"),
             sanitize_excel_cell(student.admission_number),

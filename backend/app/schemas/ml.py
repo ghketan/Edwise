@@ -115,7 +115,7 @@ class LivePredictOutput(BaseModel):
     active_model: str
     active_prediction: float
     improvement_pct: float
-    risk_level: str
+    risk_level: Optional[str] = None  # omitted for students: risk labels are for teachers only
     recommended_study_hours: float
     extra_time_increase: float
 

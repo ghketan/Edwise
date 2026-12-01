@@ -45,3 +45,11 @@ class PayloadTooLargeError(EdwiseException):
     def __init__(self, detail: str = "Payload too large"):
         super().__init__(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail=detail)
 
+
+class ServiceUnavailableError(EdwiseException):
+    def __init__(self, detail: str = "The server is busy. Please try again in a moment.", retry_after_seconds: int = 15):
+        super().__init__(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=detail,
+            headers={"Retry-After": str(retry_after_seconds)},
+        )

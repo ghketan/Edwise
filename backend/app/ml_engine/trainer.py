@@ -147,11 +147,15 @@ def train_and_save_artifacts() -> dict:
     clusters = kmeans.fit_predict(X)
     df["cluster"] = clusters
 
-    cluster_descriptions = {
-        0: "Moderate Engagement: Steady attendance with average assessment performance.",
-        1: "High Engagement: High attendance, high assignment completion, and strong scores.",
-        2: "Academic Attention: Lower attendance and assessment drop requiring teacher review."
-    }
+    # K-Means numbers its clusters arbitrarily, so the descriptions are attached by RANKING the cluster
+    # centres (lowest to highest mean across the three features), never by the raw cluster id.
+    descriptions_low_to_high = [
+        "Academic Attention: Lower attendance and assessment drop requiring teacher review.",
+        "Moderate Engagement: Steady attendance with average assessment performance.",
+        "High Engagement: High attendance, high assignment completion, and strong scores.",
+    ]
+    cluster_order = sorted(range(3), key=lambda c: float(df[df["cluster"] == c][features].mean().mean()))
+    cluster_descriptions = {cid: descriptions_low_to_high[rank] for rank, cid in enumerate(cluster_order)}
 
     cluster_centers = []
     for c_id in range(3):

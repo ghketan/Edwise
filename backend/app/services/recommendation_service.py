@@ -65,7 +65,10 @@ def evaluate_rules_for_student(
 
     assign_q = db.query(Assignment).filter(
         Assignment.session_id == session_id,
-        Assignment.class_id == class_id
+        Assignment.class_id == class_id,
+        # Only assignments whose deadline has passed can be "missing"; a student is never flagged
+        # for work that is not due yet.
+        Assignment.due_date <= datetime.now(timezone.utc),
     )
     if section_id:
         assign_q = assign_q.filter(

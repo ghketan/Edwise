@@ -8,9 +8,9 @@ from backend.app.api.deps import (
     get_current_user,
     get_db,
     get_student_class_section,
-    get_teacher_subject_ids,
     require_teacher_or_admin,
     teacher_allowed_sections,
+    teacher_student_subject_ids,
 )
 from backend.app.core.exceptions import NotFoundError, ValidationError
 from backend.app.models.academics import Exam
@@ -118,10 +118,10 @@ def api_get_student_marks(
     Out-of-scope access returns 404 (T-004).
     """
     check_student_scope(db=db, user=current_user, student_id=student_id, session_id=session_id)
-    # Subject-level scoping: teachers only see marks for subjects they teach
+    # Subject-level scoping: teachers only see marks for subjects they teach to this student's class/section
     allowed_subjects = None
     if current_user.role == UserRole.TEACHER:
-        allowed_subjects = get_teacher_subject_ids(db, current_user, session_id=session_id)
+        allowed_subjects = teacher_student_subject_ids(db, current_user, student_id, session_id)
     return get_marks_for_student(
         db,
         student_id=student_id,

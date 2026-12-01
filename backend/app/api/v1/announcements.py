@@ -5,8 +5,11 @@ from backend.app.api.deps import (
     check_teacher_class_scope,
     get_current_user,
     get_db,
+    get_student_class_section,
+    load_teacher_scope,
     require_teacher_or_admin,
 )
+from backend.app.core.exceptions import ForbiddenError
 from backend.app.models.institution import Class, Enrollment
 from backend.app.models.user import User, UserRole
 from backend.app.schemas.academics import AnnouncementCreate, AnnouncementResponse
@@ -28,7 +31,10 @@ def api_create_announcement(
     """
     Teacher or Administrator creates a class broadcast notice.
     """
-    if current_user.role == UserRole.TEACHER and payload.class_id is not None:
+    if current_user.role == UserRole.TEACHER:
+        if payload.class_id is None:
+            # A school-wide notice reaches every student and parent: administrators only.
+            raise ForbiddenError("Only administrators can post school-wide announcements")
         check_teacher_class_scope(
             db=db,
             user=current_user,
@@ -82,21 +88,30 @@ def api_get_announcements(
     - Teachers and Admins can filter by class or view all.
     """
     target_class_id = class_id
+    student_section_id = None
     if current_user.role == UserRole.STUDENT:
         if not current_user.student_profile:
             return []
         st = current_user.student_profile
-        enr = db.query(Enrollment).filter(
-            Enrollment.student_id == st.id,
-            Enrollment.session_id == session_id
-        ).first()
-        target_class_id = enr.class_id if enr else st.class_id
+        target_class_id, student_section_id = get_student_class_section(db, st.id, session_id)
 
     announcements = get_announcements(
         db=db,
         session_id=session_id,
         class_id=target_class_id
     )
+
+    if current_user.role == UserRole.STUDENT:
+        # Notices aimed at one section are for that section only.
+        announcements = [
+            a for a in announcements
+            if a.section_id is None or a.section_id == student_section_id
+        ]
+    elif current_user.role == UserRole.TEACHER:
+        # School-wide notices plus those for classes the teacher teaches.
+        scope = load_teacher_scope(db, current_user, session_id)
+        allowed_classes = scope.class_ids() or set()
+        announcements = [a for a in announcements if a.class_id is None or a.class_id in allowed_classes]
 
     res = []
     for ann in announcements:

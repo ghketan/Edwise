@@ -1,5 +1,5 @@
 from collections import defaultdict
-from typing import Dict, List, Optional
+from typing import Dict, Iterable, List, Optional, Set
 import numpy as np
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -21,17 +21,49 @@ from backend.app.schemas.analytics import (
 )
 
 
-def get_attendance_analytics(
+def _attendance_rate(
     db: Session,
     session_id: int,
     class_id: Optional[int] = None,
-    student_id: Optional[int] = None
-) -> AttendanceAnalyticsResponse:
+    student_id: Optional[int] = None,
+    subject_ids: Optional[Iterable[int]] = None,
+    student_ids: Optional[Iterable[int]] = None,
+) -> float:
+    """(present + late) / total, computed with COUNT queries (no rows are loaded)."""
     query = db.query(AttendanceRecord).filter(AttendanceRecord.session_id == session_id)
     if class_id:
         query = query.filter(AttendanceRecord.class_id == class_id)
     if student_id:
         query = query.filter(AttendanceRecord.student_id == student_id)
+    if subject_ids is not None:
+        query = query.filter(AttendanceRecord.subject_id.in_(list(subject_ids)))
+    if student_ids is not None:
+        query = query.filter(AttendanceRecord.student_id.in_(list(student_ids)))
+    total = query.count()
+    if total == 0:
+        return 0.0
+    attended = query.filter(AttendanceRecord.status.in_(("present", "late"))).count()
+    return round((attended / total) * 100, 2)
+
+
+def get_attendance_analytics(
+    db: Session,
+    session_id: int,
+    class_id: Optional[int] = None,
+    student_id: Optional[int] = None,
+    subject_ids: Optional[Iterable[int]] = None,
+    student_ids: Optional[Iterable[int]] = None,
+) -> AttendanceAnalyticsResponse:
+    """subject_ids / student_ids narrow the data (used to apply a teacher's scope); None = no restriction."""
+    query = db.query(AttendanceRecord).filter(AttendanceRecord.session_id == session_id)
+    if class_id:
+        query = query.filter(AttendanceRecord.class_id == class_id)
+    if student_id:
+        query = query.filter(AttendanceRecord.student_id == student_id)
+    if subject_ids is not None:
+        query = query.filter(AttendanceRecord.subject_id.in_(list(subject_ids)))
+    if student_ids is not None:
+        query = query.filter(AttendanceRecord.student_id.in_(list(student_ids)))
 
     records = query.all()
     total = len(records)
@@ -176,11 +208,38 @@ def get_exam_analytics(db: Session, exam_id: int) -> ExamAnalyticsResponse:
     )
 
 
+def _class_scores_by_exam(db: Session, exam_ids: List[int], cache: Optional[dict]) -> Dict[int, List[float]]:
+    """Scores (non-absent, recorded) per exam for the whole class; fetched in ONE query and memoised in `cache`."""
+    need = [i for i in exam_ids if cache is None or ("scores", i) not in cache]
+    fetched: Dict[int, List[float]] = defaultdict(list)
+    if need:
+        rows = db.query(Mark.exam_id, Mark.score).filter(
+            Mark.exam_id.in_(need),
+            Mark.score.isnot(None),
+            Mark.is_absent.is_(False),
+        ).all()
+        for exam_id, score in rows:
+            fetched[exam_id].append(score)
+        if cache is not None:
+            for i in need:
+                cache[("scores", i)] = fetched.get(i, [])
+    if cache is not None:
+        return {i: cache[("scores", i)] for i in exam_ids}
+    return {i: fetched.get(i, []) for i in exam_ids}
+
+
 def get_student_vs_class_analytics(
     db: Session,
     student_id: int,
-    session_id: int
+    session_id: int,
+    allowed_subject_ids: Optional[Set[int]] = None,
+    cache: Optional[dict] = None,
 ) -> StudentVsClassAnalytics:
+    """
+    allowed_subject_ids limits exams and attendance to those subjects (a teacher sees only what they
+    teach; None = everything). `cache` lets a caller that loops over a whole class (the class export)
+    reuse class-wide numbers instead of recomputing them for every student.
+    """
     student = db.query(Student).filter(Student.id == student_id).first()
     if not student:
         raise NotFoundError("Student not found")
@@ -193,44 +252,53 @@ def get_student_vs_class_analytics(
     class_id = enrollment.class_id if enrollment else student.class_id
 
     # Class exams ordered chronologically
-    exams = db.query(Exam).filter(
+    exam_query = db.query(Exam).filter(
         Exam.session_id == session_id,
         Exam.class_id == class_id
-    ).order_by(Exam.date.asc(), Exam.id.asc()).all()
+    )
+    if allowed_subject_ids is not None:
+        exam_query = exam_query.filter(Exam.subject_id.in_(list(allowed_subject_ids)))
+    exams = exam_query.order_by(Exam.date.asc(), Exam.id.asc()).all()
+    exam_ids = [e.id for e in exams]
+
+    if cache is not None and "subject_names" in cache:
+        subject_names = cache["subject_names"]
+    else:
+        subject_names = {sub.id: sub.name for sub in db.query(Subject).all()}
+        if cache is not None:
+            cache["subject_names"] = subject_names
+
+    class_scores = _class_scores_by_exam(db, exam_ids, cache)
+    my_marks = {}
+    if exam_ids:
+        my_marks = {
+            m.exam_id: m
+            for m in db.query(Mark).filter(Mark.exam_id.in_(exam_ids), Mark.student_id == student_id).all()
+        }
 
     student_exams = []
     student_pcts = []
     class_all_pcts = []
 
     for exam in exams:
-        subject = db.query(Subject).filter(Subject.id == exam.subject_id).first()
-        sub_name = subject.name if subject else "Subject"
+        scores = class_scores.get(exam.id, [])
+        class_avg = round(float(np.mean(scores)), 2) if scores else 0.0
 
-        # All non-absent marks for this exam (M-08)
-        all_marks = db.query(Mark).filter(
-            Mark.exam_id == exam.id,
-            Mark.score.isnot(None),
-            Mark.is_absent.is_(False)
-        ).all()
-        class_avg = round(float(np.mean([m.score for m in all_marks])), 2) if all_marks else 0.0
-
-        # Student mark
-        s_mark = db.query(Mark).filter(Mark.exam_id == exam.id, Mark.student_id == student_id).first()
+        s_mark = my_marks.get(exam.id)
         score = s_mark.score if s_mark else None
         is_absent = s_mark.is_absent if s_mark else False
         pct = round((score / exam.max_marks) * 100, 2) if (score is not None and not is_absent and exam.max_marks > 0) else None
 
         if pct is not None:
             student_pcts.append(pct)
-        if all_marks and exam.max_marks > 0:
-            for m in all_marks:
-                class_all_pcts.append((m.score / exam.max_marks) * 100)
+        if scores and exam.max_marks > 0:
+            class_all_pcts.extend((sc / exam.max_marks) * 100 for sc in scores)
 
         student_exams.append(
             StudentExamPerformance(
                 exam_id=exam.id,
                 exam_name=exam.name,
-                subject_name=sub_name,
+                subject_name=subject_names.get(exam.subject_id, "Subject"),
                 date=str(exam.date),
                 max_marks=exam.max_marks,
                 score=score,
@@ -243,17 +311,24 @@ def get_student_vs_class_analytics(
     student_overall_pct = round(float(np.mean(student_pcts)), 2) if student_pcts else 0.0
     class_overall_avg = round(float(np.mean(class_all_pcts)), 2) if class_all_pcts else 0.0
 
-    # Attendance
-    student_att = get_attendance_analytics(db, session_id=session_id, student_id=student_id)
-    class_att = get_attendance_analytics(db, session_id=session_id, class_id=class_id)
+    # Attendance (COUNT queries; the class-wide rate is memoised for exports)
+    subject_filter = None if allowed_subject_ids is None else set(allowed_subject_ids)
+    student_att_rate = _attendance_rate(db, session_id, student_id=student_id, subject_ids=subject_filter)
+    att_key = ("class_att", class_id, session_id, None if subject_filter is None else tuple(sorted(subject_filter)))
+    if cache is not None and att_key in cache:
+        class_att_rate = cache[att_key]
+    else:
+        class_att_rate = _attendance_rate(db, session_id, class_id=class_id, subject_ids=subject_filter)
+        if cache is not None:
+            cache[att_key] = class_att_rate
 
     return StudentVsClassAnalytics(
         student_id=student.id,
         student_name=student.full_name,
         overall_percentage=student_overall_pct,
         class_overall_average=class_overall_avg,
-        attendance_rate=student_att.overall_attendance_rate,
-        class_attendance_average=class_att.overall_attendance_rate,
+        attendance_rate=student_att_rate,
+        class_attendance_average=class_att_rate,
         exams=student_exams
     )
 
@@ -262,11 +337,14 @@ def get_declining_students(
     db: Session,
     session_id: int,
     class_id: int,
-    min_consecutive_drops: int = 2
+    min_consecutive_drops: int = 2,
+    allowed_subject_ids: Optional[Set[int]] = None,
+    allowed_student_ids: Optional[Set[int]] = None,
 ) -> DecliningPerformanceResponse:
     """
     R-008, M-08: Identify students showing downward performance trends across sequential exams.
     Enforces min_consecutive_drops >= 1 and excludes absent exam entries.
+    allowed_subject_ids / allowed_student_ids apply a teacher's scope (None = unrestricted).
     """
     if min_consecutive_drops < 1:
         raise ValidationError("min_consecutive_drops must be at least 1")
@@ -276,20 +354,36 @@ def get_declining_students(
         Enrollment.class_id == class_id
     ).all()
     student_ids = [e.student_id for e in enrollments]
+    if allowed_student_ids is not None:
+        student_ids = [sid for sid in student_ids if sid in allowed_student_ids]
 
     declining_list = []
-    exams = db.query(Exam).filter(
+    exam_query = db.query(Exam).filter(
         Exam.session_id == session_id,
         Exam.class_id == class_id
-    ).order_by(Exam.date.asc(), Exam.id.asc()).all()
+    )
+    if allowed_subject_ids is not None:
+        exam_query = exam_query.filter(Exam.subject_id.in_(list(allowed_subject_ids)))
+    exams = exam_query.order_by(Exam.date.asc(), Exam.id.asc()).all()
 
     # Group exams by subject
     exams_by_subject = defaultdict(list)
     for exam in exams:
         exams_by_subject[exam.subject_id].append(exam)
 
-    subjects = {s.id: s.name for s in db.query(Subject).all()}
-    students = {s.id: s for s in db.query(Student).filter(Student.id.in_(student_ids)).all()}
+    subjects = {sub.id: sub.name for sub in db.query(Subject).all()}
+    students = {st.id: st for st in db.query(Student).filter(Student.id.in_(student_ids)).all()} if student_ids else {}
+
+    # One query for every relevant mark instead of one per student x exam.
+    marks_by_key = {}
+    if exams and student_ids:
+        for m in db.query(Mark).filter(
+            Mark.exam_id.in_([ex.id for ex in exams]),
+            Mark.student_id.in_(student_ids),
+            Mark.score.isnot(None),
+            Mark.is_absent.is_(False),
+        ).all():
+            marks_by_key[(m.exam_id, m.student_id)] = m
 
     for sid in student_ids:
         student = students.get(sid)
@@ -302,12 +396,7 @@ def get_declining_students(
 
             scores = []
             for ex in sub_exams:
-                mark = db.query(Mark).filter(
-                    Mark.exam_id == ex.id,
-                    Mark.student_id == sid,
-                    Mark.score.isnot(None),
-                    Mark.is_absent.is_(False)
-                ).first()
+                mark = marks_by_key.get((ex.id, sid))
                 if mark and ex.max_marks > 0:
                     scores.append(round((mark.score / ex.max_marks) * 100, 2))
 
@@ -342,7 +431,9 @@ def get_student_badges(
     session_id: int
 ) -> StudentBadgesResponse:
     """
-    Compute student achievement badges and class cohort rank without exposing peer PII.
+    Achievement badges computed ONLY from the student's own results. Nothing here compares a student
+    with classmates (no rank, no cohort size): the product promise is that peer rankings are never shown.
+    `rank` and `total_students_in_class` stay in the response schema (always null / 0) for API compatibility.
     """
     student = db.query(Student).filter(Student.id == student_id).first()
     if not student:
@@ -358,27 +449,6 @@ def get_student_badges(
     ).first()
     class_id = enrollment.class_id if enrollment else student.class_id
 
-    # Build class cohort IDs
-    active_enr_ids = {
-        e.student_id
-        for e in db.query(Enrollment).filter(
-            Enrollment.session_id == session_id,
-            Enrollment.class_id == class_id,
-            Enrollment.status == "active"
-        ).all()
-    }
-    all_session_enrolled_ids = {
-        e.student_id
-        for e in db.query(Enrollment).filter(Enrollment.session_id == session_id).all()
-    }
-    fallback_ids = {
-        s.id
-        for s in db.query(Student).filter(Student.class_id == class_id).all()
-        if s.id not in all_session_enrolled_ids
-    }
-    cohort_ids = active_enr_ids | fallback_ids | {student_id}
-    total_students_in_class = len(cohort_ids)
-
     exams = db.query(Exam).filter(
         Exam.session_id == session_id,
         Exam.class_id == class_id,
@@ -386,44 +456,29 @@ def get_student_badges(
     ).all()
     exam_by_id = {ex.id: ex for ex in exams}
 
-    student_exam_pcts: Dict[int, List[float]] = defaultdict(list)
+    my_pcts: List[float] = []
     my_subject_pcts: Dict[int, List[float]] = defaultdict(list)
-
     if exam_by_id:
-        marks = db.query(Mark).filter(
+        for m in db.query(Mark).filter(
             Mark.exam_id.in_(list(exam_by_id.keys())),
-            Mark.student_id.in_(list(cohort_ids)),
+            Mark.student_id == student_id,
             Mark.score.isnot(None),
             Mark.is_absent.is_(False)
-        ).all()
-
-        for m in marks:
+        ).all():
             ex = exam_by_id.get(m.exam_id)
             if not ex or ex.max_marks <= 0:
                 continue
             pct = (m.score / ex.max_marks) * 100.0
-            student_exam_pcts[m.student_id].append(pct)
-            if m.student_id == student_id:
-                my_subject_pcts[ex.subject_id].append(pct)
+            my_pcts.append(pct)
+            my_subject_pcts[ex.subject_id].append(pct)
 
-    peer_avgs = {
-        sid: round(float(np.mean(pcts)), 2)
-        for sid, pcts in student_exam_pcts.items()
-        if pcts
-    }
-    has_marks = student_id in peer_avgs
+    has_marks = bool(my_pcts)
+    my_overall = float(np.mean(my_pcts)) if has_marks else 0.0
 
-    if has_marks:
-        my_overall = peer_avgs[student_id]
-        rank: Optional[int] = 1 + sum(
-            1 for sid, avg in peer_avgs.items() if sid != student_id and avg > my_overall
-        )
-    else:
-        rank = None
-
-    att = get_attendance_analytics(db, session_id=session_id, student_id=student_id)
-    has_attendance = att.total_records > 0
-    att_rate = att.overall_attendance_rate
+    att_rate = _attendance_rate(db, session_id, student_id=student_id)
+    has_attendance = db.query(AttendanceRecord).filter(
+        AttendanceRecord.session_id == session_id, AttendanceRecord.student_id == student_id
+    ).count() > 0
 
     subject_avgs = {
         sub_id: float(np.mean(pcts))
@@ -431,7 +486,7 @@ def get_student_badges(
         if pcts
     }
 
-    top_performer_unlocked = has_marks and (rank == 1)
+    high_achiever_unlocked = has_marks and my_overall >= 85.0
     attendance_champ_unlocked = has_attendance and (att_rate >= 95.0)
     subject_ace_unlocked = has_marks and bool(subject_avgs) and (max(subject_avgs.values()) >= 88.0)
     all_rounder_unlocked = (
@@ -441,7 +496,7 @@ def get_student_badges(
         and (not has_attendance or att_rate >= 70.0)
     )
     active_learner_unlocked = not any([
-        top_performer_unlocked,
+        high_achiever_unlocked,
         attendance_champ_unlocked,
         subject_ace_unlocked,
         all_rounder_unlocked,
@@ -449,11 +504,11 @@ def get_student_badges(
 
     badges = [
         BadgeItem(
-            id="top_performer",
-            title="Top Performer",
-            description="Ranked #1 in class overall academic percentage",
+            id="high_achiever",
+            title="High Achiever",
+            description="Overall average of 85% or more this session",
             icon="trophy",
-            unlocked=top_performer_unlocked,
+            unlocked=high_achiever_unlocked,
             color="#f59e0b",
         ),
         BadgeItem(
@@ -493,7 +548,7 @@ def get_student_badges(
     return StudentBadgesResponse(
         student_id=student_id,
         session_id=session_id,
-        rank=rank,
-        total_students_in_class=total_students_in_class,
+        rank=None,
+        total_students_in_class=0,
         badges=badges,
     )

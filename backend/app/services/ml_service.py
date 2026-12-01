@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 from sqlalchemy.orm import Session
 from backend.app.core.config import settings
-from backend.app.core.exceptions import NotFoundError, ValidationError
+from backend.app.core.exceptions import NotFoundError, ServiceUnavailableError, ValidationError
 from backend.app.models.academics import Assignment, AttendanceRecord, Exam, Mark, Submission
 from backend.app.models.institution import Enrollment, Student
 from backend.app.models.ml import ModelRegistry, Prediction
@@ -217,22 +217,30 @@ def get_student_prediction(
 
     calibrated_confidence = round(float(np.clip(1.0 - (residual_std / 30.0), 0.1, 0.99)), 2)
 
-    # Store prediction record
-    prediction_record = Prediction(
-        student_id=student.id,
-        session_id=session_id,
-        model_id=reg_registry.id,
-        task="regression",
-        predicted_value=pred_score,
-        interval_lower=interval_lower,
-        interval_upper=interval_upper,
-        confidence=calibrated_confidence,
-        risk_level=risk_level,
-        reason_codes=reason_codes,
-        data_through_date=today_utc,
-        is_synthetic=reg_registry.is_synthetic
-    )
-    db.add(prediction_record)
+    # Store (or refresh) today's prediction record: one row per student / session / model / day
+    prediction_record = db.query(Prediction).filter(
+        Prediction.student_id == student.id,
+        Prediction.session_id == session_id,
+        Prediction.model_id == reg_registry.id,
+        Prediction.task == "regression",
+        Prediction.data_through_date == today_utc,
+    ).first()
+    if prediction_record is None:
+        prediction_record = Prediction(
+            student_id=student.id,
+            session_id=session_id,
+            model_id=reg_registry.id,
+            task="regression",
+            data_through_date=today_utc,
+        )
+        db.add(prediction_record)
+    prediction_record.predicted_value = pred_score
+    prediction_record.interval_lower = interval_lower
+    prediction_record.interval_upper = interval_upper
+    prediction_record.confidence = calibrated_confidence
+    prediction_record.risk_level = risk_level
+    prediction_record.reason_codes = reason_codes
+    prediction_record.is_synthetic = reg_registry.is_synthetic
     db.commit()
 
     return StudentEstimateResponse(
@@ -404,35 +412,22 @@ def _cached_simulator_models(prior_exam_avg: float, attendance_rate: float, assi
         "assignment_rate": assignment_rate
     }], dtype=np.float32)
 
-    # 1. Linear Regression
-    lin_pred = 74.0
-    lin_path = resolve_artifact_path(os.path.join(settings.MODEL_ARTIFACTS_DIR, "regression_v1.joblib"))
-    try:
-        lin_art = _load_artifact_cached(lin_path)
-        if lin_art is not None:
-            lin_pred = float(np.clip(lin_art["model"].predict(X)[0], 0, 100))
-    except Exception:
-        pass
+    def _predict(filename: str) -> Optional[float]:
+        path = resolve_artifact_path(os.path.join(settings.MODEL_ARTIFACTS_DIR, filename))
+        try:
+            artifact = _load_artifact_cached(path)
+            if artifact is not None:
+                return float(np.clip(artifact["model"].predict(X)[0], 0, 100))
+        except Exception:
+            pass
+        return None
 
-    # 2. Random Forest
-    rf_pred = 77.0
-    rf_path = resolve_artifact_path(os.path.join(settings.MODEL_ARTIFACTS_DIR, "random_forest_v1.joblib"))
-    try:
-        rf_art = _load_artifact_cached(rf_path)
-        if rf_art is not None:
-            rf_pred = float(np.clip(rf_art["model"].predict(X)[0], 0, 100))
-    except Exception:
-        pass
-
-    # 3. XGBoost
-    xgb_pred = 79.0
-    xgb_path = resolve_artifact_path(os.path.join(settings.MODEL_ARTIFACTS_DIR, "xgboost_v1.joblib"))
-    try:
-        xgb_art = _load_artifact_cached(xgb_path)
-        if xgb_art is not None:
-            xgb_pred = float(np.clip(xgb_art["model"].predict(X)[0], 0, 100))
-    except Exception:
-        pass
+    lin_pred = _predict("regression_v1.joblib")
+    rf_pred = _predict("random_forest_v1.joblib")
+    xgb_pred = _predict("xgboost_v1.joblib")
+    if lin_pred is None or rf_pred is None or xgb_pred is None:
+        # Previously this silently returned made-up constants (74 / 77 / 79) that looked like predictions.
+        raise ServiceUnavailableError("The prediction models are not available right now.", retry_after_seconds=60)
 
     return lin_pred, rf_pred, xgb_pred
 

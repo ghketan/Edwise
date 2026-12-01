@@ -1,7 +1,7 @@
-import asyncio
+import threading
+from contextlib import contextmanager
 from typing import Optional
 from fastapi import APIRouter, Depends
-from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from backend.app.api.deps import (
@@ -10,8 +10,11 @@ from backend.app.api.deps import (
     get_current_user,
     get_db,
     require_teacher_or_admin,
+    teacher_class_limits,
+    teacher_student_subject_ids,
 )
-from backend.app.models.user import User
+from backend.app.core.exceptions import ServiceUnavailableError
+from backend.app.models.user import User, UserRole
 from backend.app.services.audit_service import create_audit_entry
 from backend.app.services.report_service import (
     generate_class_report_excel,
@@ -21,11 +24,31 @@ from backend.app.services.report_service import (
 
 router = APIRouter(prefix="/reports", tags=["Reports & Exports"])
 
-export_limit = asyncio.Semaphore(2)
+# At most two exports are generated at the same time (memory). The handlers below are plain `def`
+# functions, so FastAPI runs them in its thread pool: the blocking database and file work never stalls
+# the event loop, and a request that cannot get a slot within 20 seconds gets a clear 503 instead of hanging.
+_export_slots = threading.BoundedSemaphore(2)
+
+
+@contextmanager
+def export_slot():
+    if not _export_slots.acquire(timeout=20):
+        raise ServiceUnavailableError("Another report is being prepared. Please try again in a moment.")
+    try:
+        yield
+    finally:
+        _export_slots.release()
+
+
+def _student_subjects_for(db: Session, user: User, student_id: int, session_id: int):
+    """Teachers' student reports contain only the subjects they teach to that student; None = everything."""
+    if user.role == UserRole.TEACHER:
+        return teacher_student_subject_ids(db, user, student_id, session_id)
+    return None
 
 
 @router.get("/student/{student_id}/pdf")
-async def api_student_report_pdf(
+def api_student_report_pdf(
     student_id: int,
     session_id: int,
     db: Session = Depends(get_db),
@@ -33,16 +56,16 @@ async def api_student_report_pdf(
 ):
     """
     R-013, UI-007, C-02, M-06: Export student progress report in PDF format.
-    Capped with export_limit semaphore to prevent memory spikes under concurrent downloads.
     """
     check_student_scope(db=db, user=current_user, student_id=student_id, session_id=session_id)
-    async with export_limit:
-        pdf_buffer = await run_in_threadpool(
-            generate_student_report_pdf,
+    allowed_subjects = _student_subjects_for(db, current_user, student_id, session_id)
+    with export_slot():
+        pdf_buffer = generate_student_report_pdf(
             db=db,
             student_id=student_id,
             session_id=session_id,
-            requester_role=current_user.role.value
+            requester_role=current_user.role.value,
+            allowed_subject_ids=allowed_subjects,
         )
     create_audit_entry(
         db=db,
@@ -63,7 +86,7 @@ async def api_student_report_pdf(
 
 
 @router.get("/student/{student_id}/excel")
-async def api_student_report_excel(
+def api_student_report_excel(
     student_id: int,
     session_id: int,
     db: Session = Depends(get_db),
@@ -73,13 +96,14 @@ async def api_student_report_excel(
     R-013, UI-007, C-02, M-06: Export student progress report in Excel format.
     """
     check_student_scope(db=db, user=current_user, student_id=student_id, session_id=session_id)
-    async with export_limit:
-        excel_buffer = await run_in_threadpool(
-            generate_student_report_excel,
+    allowed_subjects = _student_subjects_for(db, current_user, student_id, session_id)
+    with export_slot():
+        excel_buffer = generate_student_report_excel(
             db=db,
             student_id=student_id,
             session_id=session_id,
-            requester_role=current_user.role.value
+            requester_role=current_user.role.value,
+            allowed_subject_ids=allowed_subjects,
         )
     create_audit_entry(
         db=db,
@@ -100,7 +124,7 @@ async def api_student_report_excel(
 
 
 @router.get("/class/{class_id}/excel")
-async def api_class_report_excel(
+def api_class_report_excel(
     class_id: int,
     session_id: int,
     section_id: Optional[int] = None,
@@ -109,7 +133,7 @@ async def api_class_report_excel(
 ):
     """
     R-013, UI-007, C-02, M-06: Export class performance summary in Excel format.
-    Enforces teacher class scope and export concurrency limits.
+    Teachers get only the students in the sections they teach, and figures for their own subjects.
     """
     check_teacher_class_scope(
         db=db,
@@ -118,14 +142,18 @@ async def api_class_report_excel(
         session_id=session_id,
         section_id=section_id
     )
-    async with export_limit:
-        excel_buffer = await run_in_threadpool(
-            generate_class_report_excel,
+    allowed_subjects = allowed_students = None
+    if current_user.role == UserRole.TEACHER:
+        allowed_subjects, allowed_students = teacher_class_limits(db, current_user, class_id, session_id)
+    with export_slot():
+        excel_buffer = generate_class_report_excel(
             db=db,
             class_id=class_id,
             session_id=session_id,
             section_id=section_id,
-            requester_role=current_user.role.value
+            requester_role=current_user.role.value,
+            allowed_subject_ids=allowed_subjects,
+            allowed_student_ids=allowed_students,
         )
     create_audit_entry(
         db=db,

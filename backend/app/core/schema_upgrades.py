@@ -20,6 +20,34 @@ _COLUMN_UPGRADES = [
 ]
 
 
+# Indexes that speed up the teacher-scope checks, attendance/marks lookups and exports. CREATE INDEX IF NOT EXISTS
+# works on PostgreSQL and SQLite and does nothing when the index is already there.
+_INDEXES = [
+    ("ix_cst_teacher_session", "class_subject_teacher", "teacher_id, session_id"),
+    ("ix_attendance_session_class_date", "attendance_records", "session_id, class_id, date"),
+    ("ix_attendance_student_session", "attendance_records", "student_id, session_id"),
+    ("ix_marks_student", "marks", "student_id"),
+    ("ix_marks_exam", "marks", "exam_id"),
+    ("ix_submissions_student", "submissions", "student_id"),
+    ("ix_enrollments_class_session", "enrollments", "class_id, session_id"),
+    ("ix_exams_session_class", "exams", "session_id, class_id"),
+    ("ix_doubts_session_subject", "doubt_questions", "session_id, subject_id"),
+    ("ix_students_class_section", "students", "class_id, section_id"),
+]
+
+
+def ensure_indexes(engine: Engine) -> None:
+    tables = set(inspect(engine).get_table_names())
+    for name, table, columns in _INDEXES:
+        if table not in tables:
+            continue
+        try:
+            with engine.begin() as conn:
+                conn.execute(text(f"CREATE INDEX IF NOT EXISTS {name} ON {table} ({columns})"))
+        except Exception as exc:
+            logger.error(f"Index {name} could not be created: {type(exc).__name__}")
+
+
 def ensure_schema_upgrades(engine: Engine) -> None:
     dialect = engine.dialect.name
     inspector = inspect(engine)
@@ -39,3 +67,4 @@ def ensure_schema_upgrades(engine: Engine) -> None:
             logger.info(f"Schema upgrade applied: {table}.{column}")
         except Exception as exc:  # another instance may have added it first, or the DB role lacks ALTER
             logger.error(f"Schema upgrade for {table}.{column} failed: {type(exc).__name__}")
+    ensure_indexes(engine)
