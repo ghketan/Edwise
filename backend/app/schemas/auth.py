@@ -2,6 +2,7 @@ from typing import Optional
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from backend.app.core.security import validate_password_policy
 from backend.app.models.user import UserRole
+from backend.app.schemas.user import StudentProfileSummary, TeacherProfileSummary
 
 
 def _check_password(v: str) -> str:
@@ -19,6 +20,8 @@ class Token(BaseModel):
     student_id: Optional[int] = None
     teacher_id: Optional[int] = None
     must_change_password: bool = False
+    student_profile: Optional[StudentProfileSummary] = None
+    teacher_profile: Optional[TeacherProfileSummary] = None
 
     model_config = ConfigDict(from_attributes=True)
 

@@ -44,6 +44,29 @@ def seed_database():
     db = SessionLocal()
 
     try:
+        # Fast-path check: if the demo dataset and ML artifacts are already seeded,
+        # skip ~120+ per-row idempotency SELECTs so container cold starts finish in ~1s.
+        artifacts_present = os.path.exists(os.path.join(settings.MODEL_ARTIFACTS_DIR, "regression_v1.joblib"))
+        if artifacts_present:
+            already_seeded = (
+                db.query(User.id).filter(User.username == "admin").first() is not None
+                and db.query(Student.id).filter(Student.admission_number == "STU1006").first() is not None
+                and db.query(ModelRegistry.id).first() is not None
+            )
+            if already_seeded:
+                # Ensure any synthetic unclaimed demo rows seeded before claim codes existed get DEMO_CLAIM_CODE
+                pending_rows = db.query(Student).filter(
+                    Student.is_synthetic.is_(True),
+                    Student.is_roster_claimed.is_(False),
+                    Student.claim_code_hash.is_(None),
+                ).all()
+                if pending_rows:
+                    for pending in pending_rows:
+                        pending.claim_code_hash = hash_claim_code(DEMO_CLAIM_CODE)
+                    db.commit()
+                print("Demo database already seeded; skipping full re-seed.")
+                return
+
         # 1. Admin User
         admin_user = db.query(User).filter(User.username == "admin").first()
         if not admin_user:

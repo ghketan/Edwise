@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { getAccessToken } from '../../api/tokenStore';
 import { institutionApi } from '../../api/institution';
 import { academicsApi } from '../../api/academics';
 import { analyticsApi } from '../../api/analytics';
@@ -99,7 +100,7 @@ export default function TeacherDashboard() {
   useEffect(() => {
     if (!sessionId) return undefined;
     let cancelled = false;
-    const isCancelled = () => cancelled || !localStorage.getItem('access_token');
+    const isCancelled = () => cancelled || !getAccessToken();
     loadData(isCancelled);
     return () => {
       cancelled = true;

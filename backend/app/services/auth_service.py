@@ -1,9 +1,9 @@
 import hashlib
 from datetime import datetime, timezone
 from typing import Optional
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from backend.app.core.config import settings
 from backend.app.core.demo import DEMO_ALIASES_FOR_STU1001, is_protected_demo_username
 from backend.app.core.exceptions import (
@@ -20,6 +20,7 @@ from backend.app.core.security import (
     create_refresh_token,
     decode_token,
     get_password_hash,
+    password_needs_rehash,
     validate_password_policy,
     verify_claim_code,
     verify_password,
@@ -61,24 +62,43 @@ def authenticate_user(db: Session, username: str, password: str) -> Optional[Use
         return None
     lowered = clean_username.lower()
 
-    # 1. Exact username, 2. case-insensitive username, 3. account e-mail
-    user = db.query(User).filter(User.username == clean_username).first()
-    if not user:
-        user = db.query(User).filter(func.lower(User.username) == lowered).first()
-    if not user:
-        user = db.query(User).filter(func.lower(User.email) == lowered).first()
+    # 1-4. Single round-trip lookup across exact username, case-insensitive username,
+    # account e-mail, and linked student admission number, eagerly loading profiles.
+    candidates = (
+        db.query(User)
+        .outerjoin(Student, Student.user_id == User.id)
+        .options(joinedload(User.student_profile), joinedload(User.teacher_profile))
+        .filter(
+            or_(
+                User.username == clean_username,
+                func.lower(User.username) == lowered,
+                func.lower(User.email) == lowered,
+                func.lower(Student.admission_number) == lowered,
+            )
+        )
+        .limit(5)
+        .all()
+    )
 
-    # 4. Admission number -> linked user account
-    if not user:
-        student = db.query(Student).filter(func.lower(Student.admission_number) == lowered).first()
-        if student and student.user_id:
-            user = db.query(User).filter(User.id == student.user_id).first()
+    user = None
+    if candidates:
+        # Preserve deterministic match precedence: exact username > lower username > email > admission_number
+        user = (
+            next((u for u in candidates if u.username == clean_username), None)
+            or next((u for u in candidates if (u.username or "").lower() == lowered), None)
+            or next((u for u in candidates if (u.email or "").lower() == lowered), None)
+            or candidates[0]
+        )
 
     # 5. Demo-only alias for the primary demo student
     if not user and settings.DEMO_MODE and lowered in DEMO_ALIASES_FOR_STU1001:
-        student = db.query(Student).filter(Student.admission_number == "STU1001").first()
-        if student and student.user_id:
-            user = db.query(User).filter(User.id == student.user_id).first()
+        user = (
+            db.query(User)
+            .join(Student, Student.user_id == User.id)
+            .options(joinedload(User.student_profile), joinedload(User.teacher_profile))
+            .filter(Student.admission_number == "STU1001")
+            .first()
+        )
 
     if not user:
         burn_password_time(password)  # equalise timing with the wrong-password path
@@ -90,17 +110,23 @@ def authenticate_user(db: Session, username: str, password: str) -> Optional[Use
     if not user.is_active or not user.is_verified:
         return None
 
+    # Transparently normalize legacy higher-cost hashes (e.g. $2b$12$) to BCRYPT_ROUNDS on login
+    if password_needs_rehash(user.hashed_password):
+        try:
+            user.hashed_password = get_password_hash(password)
+            db.commit()
+        except Exception:
+            db.rollback()
+
     return user
 
 
 def create_user_tokens(db: Session, user: User, auth_time: Optional[int] = None) -> Token:
     """Generate access + refresh tokens. auth_time = unix time of the original login (kept across refreshes)."""
-    student_id = None
-    teacher_id = None
-    if user.role == UserRole.STUDENT and user.student_profile:
-        student_id = user.student_profile.id
-    elif user.role == UserRole.TEACHER and user.teacher_profile:
-        teacher_id = user.teacher_profile.id
+    student_profile = user.student_profile if user.role == UserRole.STUDENT else None
+    teacher_profile = user.teacher_profile if user.role == UserRole.TEACHER else None
+    student_id = student_profile.id if student_profile else None
+    teacher_id = teacher_profile.id if teacher_profile else None
 
     payload = {
         "sub": str(user.id),
@@ -121,6 +147,8 @@ def create_user_tokens(db: Session, user: User, auth_time: Optional[int] = None)
         student_id=student_id,
         teacher_id=teacher_id,
         must_change_password=bool(user.must_change_password),
+        student_profile=student_profile,
+        teacher_profile=teacher_profile,
     )
 
 
@@ -213,11 +241,16 @@ def refresh_user_token(db: Session, refresh_token_str: str) -> Token:
     except Exception:
         raise UnauthorizedError("Invalid or expired refresh token")
 
-    user = db.query(User).filter(
-        User.id == user_id,
-        User.is_active.is_(True),
-        User.is_verified.is_(True),
-    ).first()
+    user = (
+        db.query(User)
+        .options(joinedload(User.student_profile), joinedload(User.teacher_profile))
+        .filter(
+            User.id == user_id,
+            User.is_active.is_(True),
+            User.is_verified.is_(True),
+        )
+        .first()
+    )
     if not user:
         raise UnauthorizedError("Invalid or expired refresh token")
     if token_version != (user.token_version or 0):

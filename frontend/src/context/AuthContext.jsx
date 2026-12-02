@@ -38,9 +38,32 @@ export const AuthProvider = ({ children }) => {
     setSessions([]);
   }, []);
 
-  const hydrateSession = useCallback(async (authToken) => {
+  const hydrateSession = useCallback(async (authToken, { skipMe = false } = {}) => {
     try {
-      const me = await authApi.getMe();
+      // Fetch user details and academic sessions in parallel to eliminate sequential waterfall delay
+      const [meResult, sessResult] = await Promise.allSettled([
+        skipMe ? Promise.resolve(null) : authApi.getMe(),
+        institutionApi.getSessions(),
+      ]);
+
+      if (sessResult.status === 'fulfilled' && Array.isArray(sessResult.value)) {
+        const sessList = sessResult.value;
+        setSessions(sessList);
+        const active = sessList.find((s) => s.is_active) || sessList[0];
+        setActiveSession(active || null);
+      } else if (sessResult.status === 'rejected') {
+        console.warn('Failed to load academic sessions:', sessResult.reason);
+      }
+
+      if (skipMe) {
+        return;
+      }
+
+      if (meResult.status === 'rejected') {
+        throw meResult.reason;
+      }
+
+      const me = meResult.value;
       const decoded = decodeJwtPayload(authToken);
 
       let studentProfile = me.student_profile || null;
@@ -66,16 +89,6 @@ export const AuthProvider = ({ children }) => {
 
       setUser(fullUser);
       sessionStorage.setItem('edwise_user', JSON.stringify(fullUser));
-
-      // Fetch academic sessions
-      try {
-        const sessList = await institutionApi.getSessions();
-        setSessions(sessList);
-        const active = sessList.find((s) => s.is_active) || sessList[0];
-        setActiveSession(active || null);
-      } catch (sessErr) {
-        console.warn('Failed to load academic sessions:', sessErr);
-      }
     } catch (err) {
       console.error('Session init error:', err);
       // Only logout if 401 unauthorized
@@ -117,6 +130,8 @@ export const AuthProvider = ({ children }) => {
       role: res.role,
       student_id: res.student_id,
       teacher_id: res.teacher_id,
+      student_profile: res.student_profile || null,
+      teacher_profile: res.teacher_profile || null,
       must_change_password: !!res.must_change_password,
     };
     setUser(baseUser);
@@ -124,10 +139,17 @@ export const AuthProvider = ({ children }) => {
     setToken(res.access_token);
     hydratedTokenRef.current = res.access_token;
 
-    // Background hydrate full profile without blocking immediate navigation
-    hydrateSession(res.access_token).catch((err) => {
-      console.warn('Background hydration notice:', err);
-    });
+    // Fetch academic sessions immediately (skip if forced password change blocks API routes,
+    // and skip redundant /auth/me when profiles already came from /login)
+    if (!res.must_change_password) {
+      const hasProfile =
+        res.role === 'ADMINISTRATOR' ||
+        (res.role === 'STUDENT' && !!res.student_profile) ||
+        (res.role === 'TEACHER' && !!res.teacher_profile);
+      hydrateSession(res.access_token, { skipMe: hasProfile }).catch((err) => {
+        console.warn('Background hydration notice:', err);
+      });
+    }
 
     return res;
   };

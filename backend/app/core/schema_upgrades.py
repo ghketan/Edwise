@@ -36,11 +36,31 @@ _INDEXES = [
 ]
 
 
-def ensure_indexes(engine: Engine) -> None:
-    tables = set(inspect(engine).get_table_names())
-    for name, table, columns in _INDEXES:
-        if table not in tables:
-            continue
+def ensure_indexes(engine: Engine, tables: set | None = None) -> None:
+    dialect = engine.dialect.name
+    if tables is None:
+        tables = set(inspect(engine).get_table_names())
+
+    existing_indexes: set[str] = set()
+    if dialect == "postgresql":
+        try:
+            with engine.connect() as conn:
+                rows = conn.execute(
+                    text("SELECT indexname FROM pg_indexes WHERE schemaname = current_schema()")
+                ).fetchall()
+                existing_indexes = {r[0] for r in rows}
+        except Exception:
+            existing_indexes = set()
+
+    missing = [
+        (name, table, columns)
+        for name, table, columns in _INDEXES
+        if table in tables and name not in existing_indexes
+    ]
+    if not missing:
+        return
+
+    for name, table, columns in missing:
         try:
             with engine.begin() as conn:
                 conn.execute(text(f"CREATE INDEX IF NOT EXISTS {name} ON {table} ({columns})"))
@@ -50,13 +70,30 @@ def ensure_indexes(engine: Engine) -> None:
 
 def ensure_schema_upgrades(engine: Engine) -> None:
     dialect = engine.dialect.name
-    inspector = inspect(engine)
-    tables = set(inspector.get_table_names())
+    existing_cols_by_table: dict[str, set[str]] = {}
+
+    if dialect == "postgresql":
+        with engine.connect() as conn:
+            rows = conn.execute(
+                text(
+                    "SELECT table_name, column_name "
+                    "FROM information_schema.columns "
+                    "WHERE table_schema = current_schema()"
+                )
+            ).fetchall()
+        for tbl, col in rows:
+            existing_cols_by_table.setdefault(tbl, set()).add(col)
+        tables = set(existing_cols_by_table.keys())
+    else:
+        inspector = inspect(engine)
+        tables = set(inspector.get_table_names())
+
     for table, column, pg_ddl, other_ddl in _COLUMN_UPGRADES:
         if table not in tables:
             continue
-        existing = {c["name"] for c in inspect(engine).get_columns(table)}
-        if column in existing:
+        if table not in existing_cols_by_table:
+            existing_cols_by_table[table] = {c["name"] for c in inspect(engine).get_columns(table)}
+        if column in existing_cols_by_table[table]:
             continue
         try:
             with engine.begin() as conn:
@@ -64,7 +101,8 @@ def ensure_schema_upgrades(engine: Engine) -> None:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {pg_ddl}"))
                 else:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {other_ddl}"))
+            existing_cols_by_table[table].add(column)
             logger.info(f"Schema upgrade applied: {table}.{column}")
         except Exception as exc:  # another instance may have added it first, or the DB role lacks ALTER
             logger.error(f"Schema upgrade for {table}.{column} failed: {type(exc).__name__}")
-    ensure_indexes(engine)
+    ensure_indexes(engine, tables=tables)

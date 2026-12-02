@@ -1,7 +1,7 @@
 from typing import List, Optional
 from fastapi import Depends, Header, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from backend.app.core.config import settings
 from backend.app.core.database import get_db
 from backend.app.core.exceptions import ForbiddenError, NotFoundError, UnauthorizedError
@@ -58,7 +58,12 @@ def get_current_user(
     except (ValueError, TypeError):
         raise UnauthorizedError("Invalid user subject format")
 
-    user = db.query(User).filter(User.id == user_id).first()
+    user = (
+        db.query(User)
+        .options(joinedload(User.student_profile), joinedload(User.teacher_profile))
+        .filter(User.id == user_id)
+        .first()
+    )
     if not user:
         raise UnauthorizedError("User does not exist")
     if not user.is_active:

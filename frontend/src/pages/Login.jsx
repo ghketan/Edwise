@@ -29,10 +29,19 @@ export default function Login() {
   const navigate = useNavigate();
   const canvasRef = useRef(null);
 
+  // Pre-warm remote backend (e.g. Render cold start) as soon as the login page loads
+  useEffect(() => {
+    const apiBase = import.meta.env.VITE_API_URL || '';
+    if (!apiBase.startsWith('http')) return;
+    const healthUrl = `${apiBase.replace(/\/api\/v1\/?$/, '')}/health`;
+    fetch(healthUrl, { method: 'GET', mode: 'cors' }).catch(() => {});
+  }, []);
+
   // Redirect if already authenticated
   useEffect(() => {
     if (user && user.role) {
-      if (user.role === 'ADMINISTRATOR') navigate('/admin', { replace: true });
+      if (user.must_change_password) navigate('/account/password', { replace: true });
+      else if (user.role === 'ADMINISTRATOR') navigate('/admin', { replace: true });
       else if (user.role === 'TEACHER') navigate('/teacher', { replace: true });
       else if (user.role === 'STUDENT') navigate('/student', { replace: true });
     }
@@ -95,24 +104,17 @@ export default function Login() {
 
     try {
       const res = await login(username, password);
-      setStatusNotification({
-        type: 'success',
-        title: 'Authentication Handshake Initiated',
-        message: `Establishing secure session token for ${username}. Redirecting to Analytics Dashboard...`,
-      });
-      setTimeout(() => {
-        if (res?.must_change_password) {
-          navigate('/account/password', { replace: true });
-        } else if (res?.role === 'ADMINISTRATOR') {
-          navigate('/admin', { replace: true });
-        } else if (res?.role === 'TEACHER') {
-          navigate('/teacher', { replace: true });
-        } else if (res?.role === 'STUDENT') {
-          navigate('/student', { replace: true });
-        } else {
-          navigate('/', { replace: true });
-        }
-      }, 350);
+      if (res?.must_change_password) {
+        navigate('/account/password', { replace: true });
+      } else if (res?.role === 'ADMINISTRATOR') {
+        navigate('/admin', { replace: true });
+      } else if (res?.role === 'TEACHER') {
+        navigate('/teacher', { replace: true });
+      } else if (res?.role === 'STUDENT') {
+        navigate('/student', { replace: true });
+      } else {
+        navigate('/', { replace: true });
+      }
     } catch (err) {
       setError(extractApiError(err, 'Invalid username or password.'));
       setLoading(false);

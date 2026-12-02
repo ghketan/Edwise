@@ -10,6 +10,9 @@ from backend.app.core.config import settings
 
 MIN_PASSWORD_LENGTH = 8
 MAX_PASSWORD_BYTES = 72  # bcrypt hard limit (counted in BYTES, not characters)
+# OWASP-recommended bcrypt work factor: strong resistance against offline cracking while keeping
+# login fast (~45ms locally, ~350ms on low-vCPU cloud instances vs ~1.6s at cost 12).
+BCRYPT_ROUNDS = 10
 
 # Claim codes use an alphabet without look-alike characters (no 0/O, 1/I/L).
 _CLAIM_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
@@ -32,7 +35,7 @@ def validate_password_policy(password: str) -> None:
 def get_password_hash(password: str) -> str:
     """Hash a password using bcrypt after enforcing the length policy (H-05)."""
     validate_password_policy(password)
-    salt = bcrypt.gensalt()
+    salt = bcrypt.gensalt(rounds=BCRYPT_ROUNDS)
     hashed = bcrypt.hashpw(password.encode("utf-8"), salt)
     return hashed.decode("utf-8")
 
@@ -48,9 +51,20 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
         return False
 
 
-# A valid bcrypt hash computed with the same cost as real hashes. Verifying against it
-# makes "unknown user" take as long as "wrong password" (timing-safe login).
-DUMMY_BCRYPT_HASH = bcrypt.hashpw(b"edwise-timing-equaliser", bcrypt.gensalt()).decode("utf-8")
+def password_needs_rehash(hashed_password: str) -> bool:
+    """Return True if a stored bcrypt hash uses a different cost factor than BCRYPT_ROUNDS."""
+    try:
+        parts = hashed_password.split("$")
+        return len(parts) >= 4 and parts[1].startswith("2") and int(parts[2]) != BCRYPT_ROUNDS
+    except Exception:
+        return False
+
+
+# A valid bcrypt hash with cost == BCRYPT_ROUNDS. Verifying against it makes "unknown user"
+# take as long as "wrong password" (timing-safe login) without paying hash generation at import.
+DUMMY_BCRYPT_HASH = bcrypt.hashpw(
+    b"edwise-timing-equaliser", bcrypt.gensalt(rounds=BCRYPT_ROUNDS)
+).decode("utf-8")
 
 
 def burn_password_time(password: str = "x") -> None:

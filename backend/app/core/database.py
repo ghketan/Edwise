@@ -1,6 +1,13 @@
+import time
 from sqlalchemy import create_engine, event
+from sqlalchemy.exc import DisconnectionError
 from sqlalchemy.orm import declarative_base, sessionmaker
 from backend.app.core.config import settings
+
+# Re-verify a pooled PostgreSQL connection only if it has been idle longer than
+# this many seconds. Avoids adding a synchronous SELECT 1 WAN round-trip to every
+# active request while still recovering cleanly from Neon idle disconnects.
+_POOL_IDLE_PING_SECONDS = 30.0
 
 # Create engine with appropriate dialect arguments and tuned connection pool
 if settings.DATABASE_URL.startswith("sqlite"):
@@ -10,14 +17,38 @@ if settings.DATABASE_URL.startswith("sqlite"):
         echo=False
     )
 else:
-    # Production PostgreSQL pool tuning to minimize idle memory buffers
+    # Production PostgreSQL pool tuning: TCP keepalives + recycle before Neon's 5m idle timeout
     engine = create_engine(
         settings.DATABASE_URL,
-        pool_size=3,
-        max_overflow=2,
-        pool_pre_ping=True,
+        pool_size=5,
+        max_overflow=5,
+        pool_recycle=240,
+        pool_pre_ping=False,
+        connect_args={
+            "keepalives": 1,
+            "keepalives_idle": 30,
+            "keepalives_interval": 10,
+            "keepalives_count": 5,
+        },
         echo=False
     )
+
+    @event.listens_for(engine, "checkin")
+    def _record_pool_checkin(dbapi_connection, connection_record):
+        connection_record.info["last_checkin"] = time.monotonic()
+
+    @event.listens_for(engine, "checkout")
+    def _ping_if_idle(dbapi_connection, connection_record, connection_proxy):
+        last_checkin = connection_record.info.get("last_checkin")
+        if last_checkin is None or (time.monotonic() - last_checkin) < _POOL_IDLE_PING_SECONDS:
+            return
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("SELECT 1")
+        except Exception as exc:
+            raise DisconnectionError() from exc
+        finally:
+            cursor.close()
 
 # Enforce foreign key constraints for SQLite
 if settings.DATABASE_URL.startswith("sqlite"):
