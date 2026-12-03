@@ -31,6 +31,7 @@ export default function TeacherAssignments() {
   const [gradingSubId, setGradingSubId] = useState(null);
   const [gradePoints, setGradePoints] = useState('');
   const [gradeFeedback, setGradeFeedback] = useState('');
+  const [gradeReason, setGradeReason] = useState('');
 
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState({ text: '', type: '' });
@@ -221,15 +222,24 @@ export default function TeacherAssignments() {
       return;
     }
 
+    const target = submissions.find((s) => s.id === subId);
+    const isRegrade = !!target && target.points_awarded !== null && target.points_awarded !== undefined;
+    if (isRegrade && gradeReason.trim().length < 5) {
+      setMsg({ text: 'Please give a reason (at least 5 characters) for changing an existing grade.', type: 'error' });
+      return;
+    }
+
     try {
       await academicsApi.gradeSubmission(subId, {
         points_awarded: points,
         feedback: gradeFeedback.trim() || null,
+        reason: gradeReason.trim() || null,
       });
       setMsg({ text: 'Submission graded successfully!', type: 'success' });
       setGradingSubId(null);
       setGradePoints('');
       setGradeFeedback('');
+      setGradeReason('');
       // Refresh submissions
       const subs = await academicsApi.getSubmissions(selectedAssignment.id);
       setSubmissions(Array.isArray(subs) ? subs : []);
@@ -519,6 +529,7 @@ export default function TeacherAssignments() {
                                     sub.points_awarded !== null && sub.points_awarded !== undefined ? String(sub.points_awarded) : ''
                                   );
                                   setGradeFeedback(sub.feedback || '');
+                                  setGradeReason('');
                                 }}
                                 className="text-xs font-semibold text-indigo-600 hover:text-indigo-800"
                               >
@@ -596,6 +607,24 @@ export default function TeacherAssignments() {
                         className="mt-1 w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                       />
                     </div>
+                    {(() => {
+                      const current = submissions.find((s) => s.id === gradingSubId);
+                      const alreadyGraded = !!current && current.points_awarded !== null && current.points_awarded !== undefined;
+                      return alreadyGraded ? (
+                        <div className="sm:col-span-2">
+                          <label className="block text-[11px] font-medium text-slate-700">
+                            Reason for changing the grade <span className="text-rose-500">*</span>
+                          </label>
+                          <input
+                            type="text"
+                            placeholder="Recorded in the audit log (at least 5 characters)"
+                            value={gradeReason}
+                            onChange={(e) => setGradeReason(e.target.value)}
+                            className="mt-1 w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                          />
+                        </div>
+                      ) : null;
+                    })()}
                     <div className="flex items-end gap-2">
                       <button
                         type="button"

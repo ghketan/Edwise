@@ -183,7 +183,7 @@ def train_and_save_artifacts() -> dict:
             "data_source": "DS-003 Synthetic Institution Data (Seed 42)",
             "is_synthetic": True,
             "features": features,
-            "split_method": "5-Fold Grouped CV",
+            "split_method": "5-Fold shuffled CV (rows are independent synthetic students)",
             "metrics": {
                 "mae": reg_mae,
                 "rmse": reg_rmse,
@@ -205,7 +205,7 @@ def train_and_save_artifacts() -> dict:
             "data_source": "DS-003 Synthetic Institution Data (Seed 42)",
             "is_synthetic": True,
             "features": features,
-            "split_method": "5-Fold Grouped CV",
+            "split_method": "5-Fold shuffled CV (rows are independent synthetic students)",
             "metrics": {
                 "precision": clf_prec,
                 "recall": clf_rec,
@@ -233,11 +233,11 @@ def train_and_save_artifacts() -> dict:
         "random_forest": {
             "version": "v1.0.0-rf",
             "task": "regression",
-            "model_name": "Random Forest Regressor (120 Trees)",
+            "model_name": "Random Forest Regressor (40 Trees)",
             "data_source": "DS-003 Synthetic Institution Data (Seed 42)",
             "is_synthetic": True,
             "features": features,
-            "split_method": "5-Fold Grouped CV",
+            "split_method": "5-Fold shuffled CV (rows are independent synthetic students)",
             "metrics": {
                 "mae": rf_mae,
                 "rmse": rf_rmse,
@@ -254,7 +254,7 @@ def train_and_save_artifacts() -> dict:
             "data_source": "DS-003 Synthetic Institution Data (Seed 42)",
             "is_synthetic": True,
             "features": features,
-            "split_method": "5-Fold Grouped CV",
+            "split_method": "5-Fold shuffled CV (rows are independent synthetic students)",
             "metrics": {
                 "mae": xgb_mae,
                 "rmse": xgb_rmse,

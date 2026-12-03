@@ -77,6 +77,14 @@ class Settings(BaseSettings):
     MAX_REQUEST_BYTES: int = 8 * 1024 * 1024
     # Per-file cap for uploads (assignment files, datesheets).
     MAX_UPLOAD_BYTES: int = 5 * 1024 * 1024
+    # Where uploaded files live: "db" (PostgreSQL, survives redeploys - the default) or "local" (container disk;
+    # lost on redeploy unless a persistent volume is mounted at backend/uploads).
+    FILE_STORAGE: str = "db"
+
+    # Attendance corrections: teachers may record/correct up to this many days back (administrators: no limit),
+    # and changing a record older than ATTENDANCE_REASON_AFTER_DAYS needs a written reason.
+    ATTENDANCE_EDIT_WINDOW_DAYS: int = 14
+    ATTENDANCE_REASON_AFTER_DAYS: int = 2
 
     # CORS
     BACKEND_CORS_ORIGINS: List[str] = list(_DEV_CORS_ORIGINS)
@@ -115,6 +123,8 @@ class Settings(BaseSettings):
         # honoured, unlike the previous os.environ lookup).
         if self.ALGORITHM not in _ALLOWED_JWT_ALGORITHMS:
             raise ValueError(f"ALGORITHM must be one of {sorted(_ALLOWED_JWT_ALGORITHMS)}")
+        if self.FILE_STORAGE not in ("db", "local"):
+            raise ValueError("FILE_STORAGE must be 'db' or 'local'")
 
         if self.is_production:
             key = self.SECRET_KEY or ""

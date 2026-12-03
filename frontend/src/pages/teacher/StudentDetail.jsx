@@ -77,8 +77,8 @@ export default function StudentDetail() {
         try {
           const est = await mlApi.getStudentEstimate(studentId, sessionId);
           setEstimate(est);
-        } catch (e) {
-          console.log('ML estimate unavailable', e);
+        } catch {
+          // The estimate is optional: show the offline notice instead of logging the error object.
           setEstimate({
             status: 'model_unavailable',
             estimate_text: 'Predictive model is currently offline or unconfigured.',

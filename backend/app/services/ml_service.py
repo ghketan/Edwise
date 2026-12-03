@@ -48,12 +48,16 @@ def get_active_model(db: Session, task: str) -> Optional[ModelRegistry]:
 
 
 def resolve_artifact_path(stored_path: str) -> str:
-    """Resolve artifact path robustly across Windows and Docker Linux environments (H-08)."""
-    if os.path.exists(stored_path):
-        return stored_path
-    base_name = os.path.basename(stored_path)
-    fallback = os.path.join(settings.MODEL_ARTIFACTS_DIR, base_name)
-    return fallback
+    """
+    Resolve an artifact path robustly across Windows and Docker Linux environments (H-08).
+    Model files are loaded with joblib (pickle), so only files inside MODEL_ARTIFACTS_DIR are ever used:
+    a registry row pointing anywhere else is mapped to the same file name inside that folder.
+    """
+    base = os.path.realpath(settings.MODEL_ARTIFACTS_DIR)
+    candidate = os.path.realpath(stored_path)
+    if candidate.startswith(base + os.sep) and os.path.exists(candidate):
+        return candidate
+    return os.path.join(base, os.path.basename(stored_path))
 
 
 def extract_student_features(

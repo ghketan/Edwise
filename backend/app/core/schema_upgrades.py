@@ -63,7 +63,7 @@ def ensure_indexes(engine: Engine, tables: set | None = None) -> None:
     for name, table, columns in missing:
         try:
             with engine.begin() as conn:
-                conn.execute(text(f"CREATE INDEX IF NOT EXISTS {name} ON {table} ({columns})"))
+                conn.execute(text(f"CREATE INDEX IF NOT EXISTS {name} ON {table} ({columns})"))  # nosec B608 - names come from the constant list above
         except Exception as exc:
             logger.error(f"Index {name} could not be created: {type(exc).__name__}")
 
@@ -98,9 +98,9 @@ def ensure_schema_upgrades(engine: Engine) -> None:
         try:
             with engine.begin() as conn:
                 if dialect == "postgresql":
-                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {pg_ddl}"))
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {pg_ddl}"))  # nosec B608 - constants only
                 else:
-                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {other_ddl}"))
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {other_ddl}"))  # nosec B608 - constants only
             existing_cols_by_table[table].add(column)
             logger.info(f"Schema upgrade applied: {table}.{column}")
         except Exception as exc:  # another instance may have added it first, or the DB role lacks ALTER

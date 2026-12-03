@@ -1,9 +1,8 @@
-import mimetypes
 import os
 from datetime import date, datetime, timezone
 from typing import List, Optional
 from fastapi import APIRouter, Depends, File, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 from backend.app.api.deps import (
@@ -15,6 +14,7 @@ from backend.app.api.deps import (
 )
 from backend.app.core.config import settings
 from backend.app.core.exceptions import NotFoundError, ValidationError
+from backend.app.core.file_store import delete_file, display_name, guess_content_type, read_file, save_file
 from backend.app.core.uploads import content_matches_extension, make_stored_name, read_limited
 from backend.app.models.academics import Exam
 from backend.app.models.institution import ClassSubjectTeacher, Enrollment
@@ -216,13 +216,8 @@ def api_upload_exam_datesheet(
     if not content_matches_extension(ext, content):
         raise ValidationError("The file content does not match its extension")
 
-    upload_dir = os.path.join(settings.BASE_DIR, "uploads", "datesheets")
-    os.makedirs(upload_dir, exist_ok=True)
     filename = make_stored_name(raw_name)
-    file_path = os.path.join(upload_dir, filename)
-
-    with open(file_path, "wb") as buffer:
-        buffer.write(content)
+    save_file(db, "datesheet", filename, content)
 
     previous = exam.datesheet_filename
     exam.datesheet_filename = filename
@@ -236,16 +231,9 @@ def api_upload_exam_datesheet(
         new_values={"datesheet_filename": filename},
         reason="Datesheet uploaded",
     )
+    if previous and previous != filename:
+        delete_file(db, "datesheet", previous)
     db.commit()
-
-    # Best-effort cleanup of the file this upload replaced (basename only: never trust a stored path).
-    if previous:
-        old_path = os.path.join(upload_dir, os.path.basename(previous))
-        try:
-            if os.path.isfile(old_path):
-                os.remove(old_path)
-        except OSError:
-            pass
     return {"status": "success", "datesheet_filename": filename}
 
 
@@ -291,20 +279,17 @@ def api_download_exam_datesheet(
     if not exam.datesheet_filename:
         raise NotFoundError("Datesheet not uploaded for this exam")
 
-    upload_dir = os.path.realpath(os.path.join(settings.BASE_DIR, "uploads", "datesheets"))
     safe_filename = os.path.basename(exam.datesheet_filename)
     if not safe_filename or safe_filename != exam.datesheet_filename:
         raise NotFoundError("Datesheet file not found")
 
-    file_path = os.path.realpath(os.path.join(upload_dir, safe_filename))
-    if not file_path.startswith(upload_dir + os.sep) or not os.path.isfile(file_path):
+    stored = read_file(db, "datesheet", safe_filename)
+    if stored is None:
         raise NotFoundError("Datesheet file not found")
-
-    media_type, _ = mimetypes.guess_type(file_path)
-    return FileResponse(
-        path=file_path,
-        media_type=media_type or "application/octet-stream",
-        filename=safe_filename,
-        content_disposition_type="attachment"
+    data, content_type = stored
+    return Response(
+        content=data,
+        media_type=content_type or guess_content_type(safe_filename),
+        headers={"Content-Disposition": f'attachment; filename="{display_name(safe_filename)}"'},
     )
 

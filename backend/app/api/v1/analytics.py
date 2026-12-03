@@ -99,7 +99,11 @@ def api_exam_analytics(
         section_id=exam.section_id
     )
 
-    return get_exam_analytics(db=db, exam_id=exam_id)
+    allowed_students = None
+    if current_user.role == UserRole.TEACHER:
+        # Only the students in the sections this teacher teaches count towards the statistics.
+        _, allowed_students = teacher_class_limits(db, current_user, exam.class_id, exam.session_id)
+    return get_exam_analytics(db=db, exam_id=exam_id, allowed_student_ids=allowed_students)
 
 
 @router.get("/student-vs-class/{student_id}", response_model=StudentVsClassAnalytics)

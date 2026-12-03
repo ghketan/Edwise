@@ -176,7 +176,7 @@ export default function ModelRegistry() {
                   Active Regression Model Switcher &amp; Side-by-Side Comparison
                 </h2>
                 <p className="text-[11px] text-slate-500">
-                  Compare MAE, RMSE, and R² metrics across models and select the active inference engine.
+                  Compare MAE, RMSE, and R² metrics across models and select the active inference engine. These models are trained on synthetic data whose target is a formula of the same features, so the metrics describe the data generator, not accuracy on real students.
                 </p>
               </div>
             </div>

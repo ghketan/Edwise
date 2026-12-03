@@ -139,12 +139,20 @@ def get_attendance_analytics(
     )
 
 
-def get_exam_analytics(db: Session, exam_id: int) -> ExamAnalyticsResponse:
+def get_exam_analytics(
+    db: Session,
+    exam_id: int,
+    allowed_student_ids: Optional[Set[int]] = None,
+) -> ExamAnalyticsResponse:
+    """allowed_student_ids restricts the statistics to those students (a teacher's own sections); None = all."""
     exam = db.query(Exam).filter(Exam.id == exam_id).first()
     if not exam:
         raise NotFoundError("Exam not found")
 
-    marks = db.query(Mark).filter(Mark.exam_id == exam_id).all()
+    mark_query = db.query(Mark).filter(Mark.exam_id == exam_id)
+    if allowed_student_ids is not None:
+        mark_query = mark_query.filter(Mark.student_id.in_(list(allowed_student_ids)))
+    marks = mark_query.all()
     subject = db.query(Subject).filter(Subject.id == exam.subject_id).first()
     subject_name = subject.name if subject else "Unknown"
 

@@ -29,6 +29,7 @@ export default function AttendanceEntry() {
 
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [editReason, setEditReason] = useState('');
   const [saveStatus, setSaveStatus] = useState(null); // { time, count, unsaved }
   const [error, setError] = useState('');
 
@@ -200,6 +201,7 @@ export default function AttendanceEntry() {
         date: date,
         entries: entryList,
         records: entryList, // sent for compatibility
+        reason: editReason.trim() || undefined,
       });
 
       setSaveStatus({
@@ -307,6 +309,22 @@ export default function AttendanceEntry() {
               className="mt-1 text-xs font-medium px-3 py-1.5 rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
           </div>
+
+          {/* Corrections to attendance older than 2 days must be explained (recorded in the audit log). */}
+          {(new Date(getLocalDateString()) - new Date(date)) / 86400000 > 2 && (
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-500 uppercase">
+                Reason for correcting an earlier day
+              </label>
+              <input
+                type="text"
+                value={editReason}
+                onChange={(e) => setEditReason(e.target.value)}
+                placeholder="e.g. marked absent by mistake"
+                className="mt-1 w-64 text-xs px-3 py-1.5 rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+          )}
         </div>
 
         {/* Bulk Action Buttons */}

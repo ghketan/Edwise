@@ -5,6 +5,7 @@ import math
 import numpy as np
 from sqlalchemy.orm import Session
 from backend.app.api.deps import check_teacher_scope, get_student_class_section
+from backend.app.core.config import settings
 from backend.app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from backend.app.models.academics import (
     Announcement,
@@ -175,6 +176,13 @@ def save_attendance(
                         f"Attendance for student {entry.student_id} on this date already belongs to a different class"
                     )
                 if existing.status != entry.status or existing.notes != entry.notes:
+                    record_age_days = (datetime.now(timezone.utc).date() - attendance_in.date).days
+                    if record_age_days > settings.ATTENDANCE_REASON_AFTER_DAYS and not change_reason:
+                        # Raised before commit: nothing from this request is saved.
+                        raise ValidationError(
+                            f"Changing attendance older than {settings.ATTENDANCE_REASON_AFTER_DAYS} days needs a reason "
+                            f"(at least {MIN_REASON_LENGTH} characters)"
+                        )
                     old_val = {"status": existing.status, "notes": existing.notes}
                     existing.status = entry.status
                     existing.notes = entry.notes
@@ -560,6 +568,10 @@ def grade_submission(
             f"Points awarded {grade_in.points_awarded} must be between 0 and assignment max points {submission.assignment.max_points}"
         )
 
+    # Changing a grade that was already given needs a written reason (R-014), like changing a mark does.
+    is_regrade = submission.points_awarded is not None or submission.status == "graded"
+    grade_reason = normalize_reason(grade_in.reason, required=is_regrade, default="Teacher evaluated submission")
+
     old_val = {"points": submission.points_awarded, "feedback": submission.feedback}
     submission.points_awarded = grade_in.points_awarded
     submission.feedback = grade_in.feedback
@@ -576,7 +588,7 @@ def grade_submission(
         entity_id=submission.id,
         old_values=old_val,
         new_values={"points": grade_in.points_awarded, "feedback": grade_in.feedback},
-        reason="Teacher evaluated submission"
+        reason=grade_reason
     )
     db.commit()
     db.refresh(submission)

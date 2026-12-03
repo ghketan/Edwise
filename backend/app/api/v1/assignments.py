@@ -1,7 +1,7 @@
 import os
 from typing import List, Optional
 from fastapi import APIRouter, Depends, File, Form, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import Response
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
 from backend.app.api.deps import (
@@ -14,6 +14,7 @@ from backend.app.api.deps import (
 )
 from backend.app.core.config import settings
 from backend.app.core.exceptions import ForbiddenError, NotFoundError, ValidationError
+from backend.app.core.file_store import delete_file, display_name, read_file, save_file
 from backend.app.core.uploads import content_matches_extension, make_stored_name, read_limited
 from backend.app.models.academics import Assignment, Submission
 from backend.app.models.institution import ClassSubjectTeacher, Enrollment, Student
@@ -236,23 +237,39 @@ def api_submit_assignment_file(
     if not content_matches_extension(ext, file_bytes):
         raise ValidationError("The file content does not match its extension")
 
-    upload_dir = os.path.join(settings.BASE_DIR, "uploads", "assignments")
-    os.makedirs(upload_dir, exist_ok=True)
     filename = make_stored_name(raw_name)
-    file_path = os.path.join(upload_dir, filename)
+    new_url = f"{INTERNAL_FILE_PREFIX}{filename}"
 
-    with open(file_path, "wb") as buffer:
-        buffer.write(file_bytes)
+    # A resubmission replaces the previous upload; remember it so the old file is not left behind.
+    previous = db.query(Submission).filter(
+        Submission.assignment_id == assignment_id, Submission.student_id == student.id
+    ).first()
+    previous_name = None
+    if previous and previous.attachment_url and previous.attachment_url.startswith(INTERNAL_FILE_PREFIX):
+        previous_name = previous.attachment_url[len(INTERNAL_FILE_PREFIX):]
+
+    save_file(db, "submission", filename, file_bytes)
 
     submission_in = SubmissionCreate(assignment_id=assignment_id, content=content or None)
-    submission_in.attachment_url = f"{INTERNAL_FILE_PREFIX}{filename}"  # server-generated, bypasses client validation
+    submission_in.attachment_url = new_url  # server-generated, bypasses client validation
 
-    return submit_assignment(
-        db=db,
-        submission_in=submission_in,
-        student_id=student.id,
-        user_id=current_user.id
-    )
+    try:
+        result = submit_assignment(
+            db=db,
+            submission_in=submission_in,
+            student_id=student.id,
+            user_id=current_user.id
+        )
+    except Exception:
+        db.rollback()  # the stored copy (database mode) is discarded with the failed request
+        if settings.FILE_STORAGE != "db":
+            delete_file(db, "submission", filename)
+        raise
+
+    if previous_name and previous_name != filename:
+        delete_file(db, "submission", previous_name)
+        db.commit()
+    return result
 
 
 @router.get("/files/{filename}")
@@ -266,10 +283,6 @@ def api_get_assignment_file(
     """
     safe_filename = os.path.basename(filename)
     if not safe_filename or safe_filename != filename:
-        raise NotFoundError("Submission file not found")
-
-    file_path = os.path.join(settings.BASE_DIR, "uploads", "assignments", safe_filename)
-    if not os.path.isfile(file_path):
         raise NotFoundError("Submission file not found")
 
     submission = db.query(Submission).filter(
@@ -295,7 +308,15 @@ def api_get_assignment_file(
     else:
         raise ForbiddenError("Access denied")
 
-    return FileResponse(file_path, filename=safe_filename, content_disposition_type="attachment")
+    stored = read_file(db, "submission", safe_filename)
+    if stored is None:
+        raise NotFoundError("Submission file not found")
+    data, content_type = stored
+    return Response(
+        content=data,
+        media_type=content_type,
+        headers={"Content-Disposition": f'attachment; filename="{display_name(safe_filename)}"'},
+    )
 
 
 @router.put("/submissions/{submission_id}/grade", response_model=SubmissionResponse)

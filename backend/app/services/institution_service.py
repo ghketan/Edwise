@@ -109,7 +109,7 @@ def get_class_subjects(db: Session, class_id: int) -> List[Subject]:
     """
     Get subjects configured for this class/grade.
     If no explicit ClassSubject links exist, falls back to subjects taught in this class
-    via ClassSubjectTeacher, and then to all subjects for backward compatibility.
+    via ClassSubjectTeacher; if there are none either, the result is empty.
     """
     explicit = (
         db.query(Subject)
@@ -130,7 +130,9 @@ def get_class_subjects(db: Session, class_id: int) -> List[Subject]:
     if via_teacher:
         return via_teacher
 
-    return db.query(Subject).all()
+    # Nothing configured for this class: return no subjects rather than every subject in the school
+    # (callers use this list to decide what a class may record attendance or ask doubts about).
+    return []
 
 
 def assign_subject_to_class(

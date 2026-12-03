@@ -121,6 +121,27 @@ export const AuthProvider = ({ children }) => {
     };
   }, [token, hydrateSession]);
 
+  // Idle sign-out (shared school computers). Set VITE_IDLE_MINUTES=0 to disable; default 30 minutes.
+  useEffect(() => {
+    const limitMinutes = Number(import.meta.env.VITE_IDLE_MINUTES ?? 30);
+    if (!token || !limitMinutes) return undefined;
+    let lastActivity = Date.now();
+    const touch = () => {
+      lastActivity = Date.now();
+    };
+    const events = ['mousemove', 'keydown', 'click', 'touchstart', 'scroll'];
+    events.forEach((name) => window.addEventListener(name, touch, { passive: true }));
+    const timer = setInterval(() => {
+      if (Date.now() - lastActivity > limitMinutes * 60 * 1000) {
+        logout();
+      }
+    }, 30 * 1000);
+    return () => {
+      clearInterval(timer);
+      events.forEach((name) => window.removeEventListener(name, touch));
+    };
+  }, [token, logout]);
+
   const login = async (username, password) => {
     const res = await authApi.login(username, password);
     setTokens(res.access_token, res.refresh_token);
