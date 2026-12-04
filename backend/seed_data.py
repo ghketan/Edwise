@@ -10,7 +10,6 @@ from backend.app.core.database import Base, SessionLocal, engine
 from backend.app.core.demo import DEMO_CLAIM_CODE
 from backend.app.core.schema_upgrades import ensure_schema_upgrades
 from backend.app.core.security import get_password_hash, hash_claim_code
-from backend.app.ml_engine.trainer import train_and_save_artifacts
 from backend.app.models.academics import (
     Announcement,
     Assignment,
@@ -510,6 +509,7 @@ def seed_database():
             meta = {}
         else:
             print("Training baseline ML models and registering in model_registry...")
+            from backend.app.ml_engine.trainer import train_and_save_artifacts
             meta = train_and_save_artifacts()
 
         for task_name, task_data in meta.items():
