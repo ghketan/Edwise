@@ -2,3 +2,10 @@
 # the application now refuses to start with in production; rotate SECRET_KEY on Render regardless.
 56e1bfd75d7320609bd0849daa09b5359b071005:.env.example:generic-api-key:10
 56e1bfd75d7320609bd0849daa09b5359b071005:backend/app/core/config.py:generic-api-key:6
+
+# Dummy passwords used exclusively inside automated test fixtures (never real credentials).
+f2de2fb77f8d02eb1b75b694a25c5bdbf09f734a:tests/test_security_batch.py:generic-api-key:202
+f2de2fb77f8d02eb1b75b694a25c5bdbf09f734a:tests/test_security_batch.py:generic-api-key:215
+f2de2fb77f8d02eb1b75b694a25c5bdbf09f734a:tests/test_security_batch.py:generic-api-key:218
+f2de2fb77f8d02eb1b75b694a25c5bdbf09f734a:tests/test_security_batch.py:generic-api-key:273
+bf874882f1b8c0f26105fc15cee493e340d9eb69:scripts/smoke_test.py:generic-api-key:189
