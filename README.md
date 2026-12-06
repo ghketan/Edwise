@@ -8,39 +8,57 @@
 [![Scikit-Learn](https://img.shields.io/badge/Scikit--Learn-1.5+-F7931E.svg?logo=scikit-learn&logoColor=white)](https://scikit-learn.org)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791.svg?logo=postgresql&logoColor=white)](https://postgresql.org)
 [![Live Demo](https://img.shields.io/badge/Live%20Demo-edwise--c2g.pages.dev-success.svg?logo=cloudflare-pages&logoColor=white)](https://edwise-c2g.pages.dev)
-[![API Status](https://img.shields.io/badge/API-Live%20on%20Render-46E3B7.svg?logo=render&logoColor=white)](https://edwise-backend-wc1l.onrender.com/health)
-[![Tests](https://img.shields.io/badge/Tests-55%2F55%20Passing-brightgreen.svg)]()
-[![Memory Profile](https://img.shields.io/badge/Peak%20RSS-~223%20MB%20(512MB%20Safe)-success.svg)]()
+[![CI](https://github.com/ghketan/Edwise/actions/workflows/security.yml/badge.svg)](https://github.com/ghketan/Edwise/actions/workflows/security.yml)
 
-> 🌐 **Live Web Application:** [https://edwise-c2g.pages.dev](https://edwise-c2g.pages.dev)  
-> 📖 **Interactive Swagger API Documentation:** [https://edwise-backend-wc1l.onrender.com/docs](https://edwise-backend-wc1l.onrender.com/docs)  
-> 🩺 **Backend Health Check:** [https://edwise-backend-wc1l.onrender.com/health](https://edwise-backend-wc1l.onrender.com/health)
+> 🌐 **Live demo (synthetic data only):** [https://edwise-c2g.pages.dev](https://edwise-c2g.pages.dev)
+> 🩺 **Backend health check:** [https://edwise-backend-wc1l.onrender.com/health](https://edwise-backend-wc1l.onrender.com/health)
+> 📖 **API documentation:** the interactive Swagger UI is available locally at `http://localhost:8000/docs`. It is
+> deliberately disabled on the production server (`ENVIRONMENT=production`).
 
-An evidence-grounded, production-ready educational management and predictive analytics platform. Built with **FastAPI**, **SQLAlchemy**, **Scikit-Learn**, and **React 18 + Tailwind CSS**, designed to deliver real-time academic tracking, ethical machine learning estimates, and administrative oversight within strict 512 MB memory-constrained container environments.
+A student–teacher management and learning-analytics platform built with **FastAPI**, **SQLAlchemy**, **scikit-learn**
+and **React 18 + Tailwind CSS**. It tracks attendance, marks, assignments and doubts, produces cautious, explainable
+performance estimates for teachers, and is designed to run on a small free-tier stack (512 MB container).
+
+> ⚠️ **Status: demonstration project.** EDWISE has not been audited or certified under any privacy law or education
+> regulation, and its machine-learning models are trained on **synthetic data**, so their accuracy on real students is
+> unknown. Anyone who deploys it with real student data is responsible for their own legal and security review.
 
 ---
 
 ## 🌟 Key Features
 
-### 👨‍💼 Administrator Workspace
-- **Institutional Setup:** Academic sessions, classes, sections, subjects, faculty rosters, and curriculum mapping.
-- **Model Registry & Governance:** Live model switcher (Linear Regression, Random Forest, HistGradientBoosting) with transparent metric tracking ($R^2$, MAE, RMSE, Cross-Validation).
-- **Immutable Audit Trail:** Append-only transaction log detailing user actions, previous vs. new values, and mandatory edit justifications.
-- **User & Roster Management:** Roster enrollment, account status toggles, and enumeration-safe student claim codes.
+### 👨‍💼 Administrator workspace
+- **Institutional setup:** academic sessions, classes, sections, subjects, teachers and teacher assignments.
+- **Model registry:** live switcher between Linear Regression, Random Forest and HistGradientBoosting with the stored
+  metrics ($R^2$, MAE, RMSE, cross-validation). The metrics come from a synthetic dataset and describe the data
+  generator, not real-world accuracy.
+- **Audit trail:** append-only log of changes to marks, attendance, enrollments, accounts, teacher assignments and report
+  exports, with before/after values and the reason where one is required. It is append-only *inside the application*; it
+  is not cryptographically sealed.
+- **Users and roster:** roster import, account status, administrator password resets, and **one-time claim codes** for
+  student self-registration (shown once, stored only as a salted hash, re-issuable per class).
 
-### 👩‍🏫 Teacher Workspace
-- **Scoped Class Ledger:** Teacher-class-subject scoping (BOLA protection) enforcing access only to assigned cohorts.
-- **Attendance Sheet:** Real-time class attendance ledger with present, absent, late, and excused states; unrecorded marks explicitly preserved.
-- **Audited Marks Entry:** Score boundary validation ($0 \le score \le max\_marks$) with mandatory reason prompts for grade amendments.
-- **Homework & Submissions:** Create assignments with deadlines, review student submissions (including PDF/image uploads), and provide rubrics-based grading.
-- **Institutional Exports:** One-click class performance ledger downloads in formatted Excel (`.xlsx`) and PDF formats.
+### 👩‍🏫 Teacher workspace
+- **Scoped access:** a teacher sees only students in the **classes and sections** they are assigned to, and only the marks,
+  attendance, assignments and doubts of the **subjects** they teach. Contact details are never shown to teachers.
+- **Attendance:** real-time ledger (present / absent / late / excused). Teachers can record or correct up to 14 days back;
+  changing a record older than 2 days needs a written reason.
+- **Marks:** score boundary validation, blank vs. zero kept distinct, and a mandatory reason for changing an existing mark
+  or an already-given grade.
+- **Homework and submissions:** assignments with deadlines, submissions as text, link or uploaded PDF/image/document
+  (stored in the database), and grading with feedback.
+- **Exports:** class and student reports in Excel (`.xlsx`) and PDF, limited to the teacher's own sections and subjects.
+- **Early-support aids:** performance estimates, rule-based recommendations, declining-performance list and a
+  rule-based remedial lesson plan (advisory only; never an automated decision).
 
-### 🧑‍🎓 Student Workspace
-- **Personal Academic Dashboard:** View individual attendance rates, grade breakdowns, subject trends, and teacher feedback.
-- **Ethical AI Shield:** Machine learning risk labels and peer rankings are strictly hidden from student views to prevent stigma.
-- **Interactive "What-If" Simulator:** Sliders allowing students to experiment with study habits, homework completion, and attendance to preview projected final marks.
-- **Achievement Badges:** Motivation system awarding verified milestones (Consistent Attendance, High Marks, Assignment Master, etc.) calculated strictly without student PII leakage.
-- **Homework Submission Portal:** Submit assignments via rich text or scanned handwritten homework files.
+### 🧑‍🎓 Student workspace
+- **Personal dashboard:** own attendance, marks, subject trends and teacher feedback.
+- **No stigma by design:** risk labels, risk estimates and class rank are **not** shown to students. Badges and the
+  subject view use only the student's own results.
+- **"What-if" simulator:** sliders to see how study habits could change a projected score (numbers only, no risk label).
+- **Achievement badges:** High Achiever, Attendance Champ, Subject Ace, All-Rounder and Active Learner, computed from the
+  student's own data.
+- **Homework portal:** submit text, a link, or an uploaded file; files are checked for type and size and stored safely.
 
 ---
 
@@ -51,179 +69,194 @@ flowchart TD
     User([Browser Client]) --> CDN[Cloudflare Pages CDN]
     CDN --> SPA[React 18 + Vite SPA]
     SPA -->|HTTPS / REST API| API[FastAPI Application]
-    
-    subgraph "Backend Container (512 MB RAM)"
-        API --> Auth[JWT Auth & RBAC]
-        API --> Concurrency[asyncio.Semaphore Gates]
-        Concurrency --> ML[ML Engine - HistGradientBoosting / RF]
-        Concurrency --> Reports[Streaming Reports - OpenPyXL / ReportLab]
-        API --> Pool[SQLAlchemy Pool: size=3, max_overflow=2]
+
+    subgraph "Backend container (512 MB RAM)"
+        API --> Auth[JWT auth, token revocation, rate limits, RBAC + teacher scope]
+        API --> Slots[Bounded concurrency slots with timeouts]
+        Slots --> ML[ML engine - HistGradientBoosting / Random Forest]
+        Slots --> Reports[Streaming reports - OpenPyXL / ReportLab]
+        API --> Pool[SQLAlchemy pool: size 3, overflow 2]
     end
-    
-    Pool --> DB[(PostgreSQL Database)]
+
+    Pool --> DB[(PostgreSQL: data + uploaded files)]
 ```
 
 ---
 
-## ⚡ Memory Profiling & Optimization (512 MB Container Safe)
+## ⚡ Memory profiling & optimization (512 MB container)
 
-To prevent Out-Of-Memory (`OOM`) crashes on free-tier container platforms (such as Render's 512 MB tier), the backend underwent deep resident memory (`RSS`) profiling and restructuring.
+To avoid Out-Of-Memory crashes on free-tier platforms (such as Render's 512 MB tier) the backend was profiled and tuned.
 
-### 1. Empirical Model Comparison: HistGradientBoosting vs. XGBoost
-To eliminate an unshared **~130 MB C++ OpenMP runtime overhead** from XGBoost, the gradient boosting engine was ported to scikit-learn's native `HistGradientBoostingRegressor`. 
+### 1. HistGradientBoosting instead of XGBoost
 
-Both models were evaluated on identical 5-Fold cross-validation splits ($N=400$, `random_seed=42`):
+XGBoost's OpenMP runtime added an unshared **~130 MB** of resident memory, so the boosting model was ported to scikit-learn's
+`HistGradientBoostingRegressor`. Both were compared on identical 5-fold splits ($N=400$, `random_seed=42`):
 
-| Evaluation Metric | XGBoost | HistGradientBoosting | Delta / Impact | Significance |
-| :--- | :--- | :--- | :--- | :--- |
-| **$R^2$ Score** | 0.7950 | 0.7897 | **-0.0053** | Less than 0.6% variance (Indistinguishable) |
-| **5-Fold CV Mean $R^2$** | 0.7921 | 0.7875 | **-0.0046** | Within normal fold error bounds |
-| **Mean Absolute Error (MAE)** | 5.936 | 6.088 | **+0.152** | $\pm 0.15$ marks on a 100-point scale |
-| **Root Mean Squared Error** | 7.538 | 7.636 | **+0.098** | Negligible error delta |
-| **Classification Accuracy / F1** | 90.50% / 0.814 | 90.50% / 0.814 | **0.0000** | **Exact Parity** |
-| **Classification ROC AUC** | 0.9443 | 0.9515 | **+0.0072** | Slightly superior discrimination |
-| **5-Fold Training Latency** | 1,996 ms | 454 ms | **-1,542 ms** | **4.4x faster training** |
-| **Process RSS Memory Delta** | **+129.54 MB** | **+0.55 MB** | **-128.99 MB** | **99.6% reduction in resident memory spike** |
+| Evaluation metric                | XGBoost        | HistGradientBoosting | Delta          |
+| -------------------------------- | -------------- | -------------------- | -------------- |
+| **$R^2$ score**                  | 0.7950         | 0.7897               | **-0.0053**    |
+| **5-fold CV mean $R^2$**         | 0.7921         | 0.7875               | **-0.0046**    |
+| **Mean absolute error (MAE)**    | 5.936          | 6.088                | **+0.152**     |
+| **Root mean squared error**      | 7.538          | 7.636                | **+0.098**     |
+| **Classification accuracy / F1** | 90.50% / 0.814 | 90.50% / 0.814       | **0.0000**     |
+| **Classification ROC AUC**       | 0.9443         | 0.9515               | **+0.0072**    |
+| **5-fold training latency**      | 1,996 ms       | 454 ms               | **-1,542 ms**  |
+| **Process RSS memory delta**     | **+129.54 MB** | **+0.55 MB**         | **-128.99 MB** |
 
-> *"To reduce memory pressure on a 512 MB container, the gradient boosting models were ported from XGBoost to scikit-learn's HistGradientBoosting, which lowered measured process RSS by about 130 MB. On identical 5-fold splits of a synthetic dataset (N=400), regression performance was very close (ΔR² = −0.005, ΔMAE = +0.15 marks), classification accuracy, precision, recall and F1 were identical, and ROC AUC was slightly higher (0.9515 vs 0.9443). Training time fell from 1,996 ms to 454 ms. With concurrency limits (Semaphore(2)) on simulations and exports, peak process RSS under 16 concurrent mixed operations was about 223 MB, leaving roughly 290 MB of headroom on a 512 MB host. Results are from synthetic data and in-process tests; validation on real data and on the deployed instance is pending."*
+> The figures come from a **synthetic dataset** (the target is a formula of the same features) and in-process tests. They show
+> that the two models are practically interchangeable *on that data* and that HistGradientBoosting is much lighter. They say
+> nothing about accuracy on real students. Peak RSS under 16 concurrent mixed operations was measured at about 223 MB before the
+> later security work (database-stored uploads, rate limiting); re-measure on the deployed instance.
 
-### 2. High-Impact Optimizations Applied
-- **Concurrency Semaphores:** Wrapped simulation (`sim_limit = asyncio.Semaphore(2)`) and report export (`export_limit = asyncio.Semaphore(2)`) endpoints with threadpool execution to prevent memory spikes under burst load.
-- **Float32 Vectorized Inference:** Replaced per-request Pandas DataFrame allocations with in-place contiguous NumPy float32 vector evaluations.
-- **Tree Pruning & Compression:** Pruned Random Forest from 120 trees/depth 12 down to 40 trees/depth 6 with `joblib.dump(..., compress=3)`, slashing artifact size from **3.84 MB $\rightarrow$ 90 KB** (97.6% reduction).
-- **Sub-Linear Export Scaling:** Streamed Excel and PDF exports through `io.BytesIO`. Even a 500-student ledger takes **< 1 MB of RAM** and < 100 ms.
-- **Container & DB Pool Tuning:** Added `MALLOC_ARENA_MAX=2` in Dockerfile to eliminate glibc heap fragmentation, and tuned PostgreSQL pool to `pool_size=3, max_overflow=2, pool_pre_ping=True`.
-- **Steady-State Headroom:** Peak resident memory under 16 concurrent mixed operations settles at **~223 MB**, leaving **~290 MB (>56%) free headroom** on 512 MB containers.
+### 2. Optimizations applied
+- **Bounded concurrency:** at most two report exports run at once (`threading.BoundedSemaphore`, 20 s wait, then a clear
+  `503`); at most two simulator calls (`asyncio.Semaphore`, 10 s wait). Blocking work runs in the thread pool, not on the event loop.
+- **Float32 vectorised inference:** contiguous NumPy vectors instead of per-request Pandas DataFrames.
+- **Tree pruning and compression:** Random Forest reduced from 120 trees / depth 12 to 40 trees / depth 6 with
+  `joblib.dump(..., compress=3)`; the artifact shrank from 3.84 MB to about 90 KB.
+- **Cheaper exports:** class-wide figures are computed once per export instead of once per student, and streamed through
+  `io.BytesIO`. (An earlier "under 1 MB and 100 ms for 500 students" figure was never measured at that size and has been removed.)
+- **Container and pool tuning:** `MALLOC_ARENA_MAX=2` against heap fragmentation; PostgreSQL pool of 3 + 2 overflow with
+  connection recycling suited to Neon's idle suspension.
 
 ---
 
-## 🚀 Local Development Setup
+## 🚀 Local development setup
 
 ### Prerequisites
-- **Python 3.12+**
-- **Node.js 20+** & npm
-- **Git**
+- **Python 3.12+**, **Node.js 20+** with npm, **Git**
 
-### 1. Clone Repository
+### 1. Clone
 ```bash
 git clone https://github.com/ghketan/Edwise.git
 cd Edwise
 ```
 
-### 2. Backend Setup
+### 2. Backend
 ```bash
-# Create virtual environment
 python -m venv venv
-# On Windows:
-venv\Scripts\activate
-# On Linux/macOS:
-source venv/bin/activate
-
-# Install dependencies
+# Windows: venv\Scripts\activate      Linux/macOS: source venv/bin/activate
 pip install -r backend/requirements.txt
 
-# Run migrations and seed default institutional accounts
-python backend/seed_data.py
+cp .env.example .env            # optional: in development a random SECRET_KEY is generated if left empty
 
-# Start FastAPI development server
+# Seed the public demo accounts (local development only; the seed is skipped unless DEMO_MODE=true or --force is given)
+python backend/seed_data.py --force
+
 uvicorn backend.app.main:app --reload --port 8000
 ```
-- Interactive Swagger API Documentation: [http://localhost:8000/docs](http://localhost:8000/docs)
-- Health Check: [http://localhost:8000/health](http://localhost:8000/health)
+- Swagger UI: <http://localhost:8000/docs>   ·   Health: <http://localhost:8000/health>
+- For a real (non-demo) installation create the first administrator instead of seeding demo accounts:
+  `python backend/scripts/create_admin.py`
 
-### 3. Frontend Setup
+### 3. Frontend
 ```bash
 cd frontend
-
-# Install dependencies
 npm install
-
-# Start Vite dev server (proxies API requests to http://localhost:8000)
-npm run dev
+npm run dev          # Vite dev server on http://localhost:5173, proxies /api to http://localhost:8000
 ```
-- Open [http://localhost:5173](http://localhost:5173) in your browser.
 
 ---
 
-## 🔑 Pre-Seeded Default Accounts
+## 🔑 Demo accounts (public, synthetic data)
 
-You can immediately test these roles on the live web application at **[https://edwise-c2g.pages.dev](https://edwise-c2g.pages.dev)**:
+These accounts exist **only when `DEMO_MODE=true`** and their passwords are public. They are meant for trying the application
+at **[https://edwise-c2g.pages.dev](https://edwise-c2g.pages.dev)**. Never enable `DEMO_MODE` with real student data.
 
-| Role | Username | Password | Purpose |
-| :--- | :--- | :--- | :--- |
-| **Administrator** | `admin` | `Admin@123` | Full institution, audit logs & model registry management |
-| **Teacher** | `teacher_sarah` | `Teacher@123` | Mathematics teacher (Class 10-A, 10-B) |
-| **Teacher** | `teacher_alan` | `Teacher@123` | Science teacher (Class 10-A, 11-A) |
-| **Student** | `STU1001` | `Student@123` | Alex Carter (Active, evaluated coursework) |
-| **Student** | `STU1002` | `Student@123` | Priya Sharma (Active, evaluated coursework) |
-| **Unclaimed Roster** | `STU1003` | *Claim in UI* | David Miller (For testing roster claim self-registration) |
+| Role              | Username        | Password      | Purpose                                                  |
+| ----------------- | --------------- | ------------- | -------------------------------------------------------- |
+| **Administrator** | `admin`         | `Admin@123`   | Institution setup, audit log, model registry             |
+| **Teacher**       | `teacher_sarah` | `Teacher@123` | Mathematics teacher (Class 10-A, 10-B)                   |
+| **Teacher**       | `teacher_alan`  | `Teacher@123` | Science teacher (Class 10-A, 11-A)                       |
+| **Student**       | `STU1001`       | `Student@123` | Alex Carter (evaluated coursework)                       |
+| **Student**       | `STU1002`       | `Student@123` | Priya Sharma (evaluated coursework)                      |
+| **Unclaimed**     | `STU1003`–`1006`| claim code `DEMO-CLAIM` | Try the roster claim: pick the class, enter the admission number and the code |
+
+While `DEMO_MODE=true` these shared accounts are protected: their passwords and status cannot be changed, and signing out of
+them does not revoke other visitors' sessions.
 
 ---
 
-## 🧪 Testing & Verification
-
-The test suite covers authentication, RBAC, BOLA boundaries, marks validations, attendance ledger upserts, ML safeguards, report exports, and memory resilience.
+## 🧪 Testing & verification
 
 ```bash
-# Run all backend unit & integration tests
-pytest backend/tests/ -v
-
-# Run with test coverage
-pytest backend/tests/ --cov=backend/app -q
+python -m pytest tests -q
 ```
-**Test Result:** All **55/55 tests pass** cleanly in under 2.5 minutes.
+The suite covers sign-in, lock-out, token revocation and logout, forced password change, roster claim codes, teacher
+section/subject scoping, student PII, file upload/download, CORS and security headers, and an **endpoint inventory** that
+fails if any `/api/v1` route is reachable without authentication or accepts the wrong role. The same checks run in CI
+(`.github/workflows/security.yml`) together with `pip-audit`, `bandit`, `npm audit`, a production build and a secret scan.
+
+After a deployment run the smoke test and the manual checklist:
+```bash
+python scripts/smoke_test.py --api https://<api-host> --frontend https://<frontend-host>
+```
+See [`docs/POST_DEPLOY_CHECKLIST.md`](docs/POST_DEPLOY_CHECKLIST.md).
 
 ---
 
-## 🌐 Production Deployment Guide
+## 🌐 Production deployment guide
 
-EDWISE is architected for zero-cost, high-performance production deployment:
-- **Database:** Free PostgreSQL on **[Neon.tech](https://neon.tech/)** or Supabase.
-- **Backend:** Free Web Service on **[Render](https://render.com/)** (Docker runtime, 512 MB RAM).
-- **Frontend:** Global Edge CDN on **[Cloudflare Pages](https://pages.cloudflare.com/)**.
+Stack for a zero-cost deployment: **Neon** (PostgreSQL), **Render** (Docker web service, 512 MB) and **Cloudflare Pages** (frontend).
 
-### 1. Database Setup
-1. Create a free database on [Neon.tech](https://neon.tech/).
-2. Copy the connection string:
-   ```env
-   DATABASE_URL=postgresql://<user>:<password>@<neon-host>/neondb?sslmode=require
-   ```
+### 1. Database (Neon)
+Create a database and copy the connection string (`postgresql://<user>:<password>@<host>/<db>?sslmode=require`).
+The application refuses to start on SQLite in production.
 
-### 2. Backend Deployment on Render
-1. Create a **New Web Service** connected to your GitHub repository.
-2. Select **Docker** environment (Render automatically reads `Dockerfile`).
-3. Add the following Environment Variables:
-   ```env
-   SECRET_KEY=your_generated_production_secret_key_here
-   DATABASE_URL=postgresql://<user>:<password>@<neon-host>/neondb?sslmode=require
-   ALLOWED_ORIGINS=https://*.pages.dev,http://localhost:5173
-   ENVIRONMENT=production
-   ```
-4. Click **Create Web Service**. On boot, Docker automatically runs `backend/seed_data.py`, applies migrations, and binds Uvicorn to `${PORT:-8000}`.
+### 2. Backend on Render
+Create a **Web Service** from the repository using the **Docker** runtime (the root `Dockerfile`) and set:
 
-### 3. Frontend Deployment on Cloudflare Pages
-1. Go to **Cloudflare Dashboard** $\rightarrow$ **Workers & Pages** $\rightarrow$ **Create application** $\rightarrow$ **Pages** $\rightarrow$ **Connect to Git**.
-2. Build Settings:
-   - **Framework preset:** `Vite`
-   - **Root directory:** `frontend`
-   - **Build command:** `npm run build`
-   - **Build output directory:** `dist`
-3. Environment Variable:
-   - `VITE_API_URL` = `https://<your-render-backend-url>/api/v1`
-4. Click **Save and Deploy**. Cloudflare automatically hosts your SPA globally across its edge network with SPA route rewrites configured via `frontend/public/_redirects`.
+| Variable | Value |
+| --- | --- |
+| `ENVIRONMENT` | `production` (disables `/docs`, enables strict settings and HSTS) |
+| `SECRET_KEY` | a unique random value, 32+ characters: `python -c "import secrets; print(secrets.token_urlsafe(48))"` |
+| `DATABASE_URL` | the Neon connection string |
+| `TRUSTED_PROXY_HOPS` | `1` — then verify the logged client IP (see the checklist) |
+| `DEMO_MODE` | `true` **only** for the public demo; unset for real use |
+| `FILE_STORAGE` | `db` (default: uploads are kept in PostgreSQL and survive redeploys) |
+| `ALLOWED_ORIGINS` | optional exact extra origins (comma-separated); the Cloudflare project is allowed by default |
+
+On start-up the application creates missing tables, adds any missing columns and indexes (a stop-gap until Alembic is
+introduced), and — only when `DEMO_MODE=true` — seeds the demo data. Secrets are never committed: the application refuses to
+start in production with a missing, short or publicly known `SECRET_KEY`.
+
+### 3. Frontend on Cloudflare Pages
+- Framework preset `Vite`, root directory `frontend`, build command `npm run build`, output directory `dist`.
+- Environment variables: `VITE_API_URL=https://<render-host>/api/v1`; for the demo only `VITE_SHOW_DEMO=true`;
+  optional `VITE_IDLE_MINUTES` (default 30; `0` disables the idle sign-out).
+- `frontend/public/_redirects` provides SPA routing and `frontend/public/_headers` sets the security headers and a
+  Content-Security-Policy (update its `connect-src` if the API host changes).
 
 ---
 
-## 🛡️ Security, Privacy & Compliance Safeguards
+## 🛡️ Security & privacy safeguards
 
-- **No Student Stigma:** ML risk estimates and rankings are never shown to student accounts.
-- **Minimum History Safeguard:** Models enforce a minimum of 2 evaluated exams before producing predictions; otherwise returning a safe `not_enough_data` status with zero premature estimates.
-- **Anti-Enumeration Roster Claim:** Roster claim endpoint returns a uniform `202 Accepted` response for non-existent or claimed records, preventing student ID brute-forcing.
-- **Role-Based Object-Level Authorization (BOLA):** Strict checks prevent teachers from viewing or grading classes/students outside their direct academic bindings.
-- **Injection Protection:** Formula escaping for Excel (`=`, `+`, `-`, `@`) and XML entity escaping for PDF reports.
-- **Audited Grade Changes:** Any edit to a previously recorded grade requires a mandatory justification reason logged in the immutable audit ledger.
+- **Student claim codes:** a student account can only be created with the admission number, class **and** a one-time claim
+  code issued by the school. Every failed attempt gets the same message and repeated failures are temporarily blocked.
+- **Authentication:** bcrypt password hashes, JWT access (60 min) and refresh tokens, logout / password change / admin reset
+  revoke every session of the account, refresh sessions end after 14 days, sign-in lock-out and per-IP rate limits, per-user
+  limits on uploads, exports, the simulator and posting, tokens in `sessionStorage`, optional idle sign-out.
+- **Authorization:** role checks plus object-level scoping: teachers are limited to their classes, sections and subjects;
+  students see only their own records; teachers never receive contact details. Out-of-scope access returns `404`.
+- **No student stigma:** ML risk estimates, risk labels and rankings are never sent to or shown on student accounts.
+- **Safe estimates:** at least 2 evaluated exams are required before an estimate is produced; otherwise the API returns
+  `not_enough_data`. Estimates are advisory prompts for a teacher, never decisions.
+- **Uploads:** 5 MB cap, extension allow-list plus content (magic-byte) check, unguessable stored names, authenticated
+  attachment-only downloads, files stored in the database.
+- **Injection and headers:** Excel formula escaping, XML escaping in PDFs, strict CORS (no wildcard origins, no cookies),
+  security headers and a CSP, request-size guard, generic error messages.
+- **Audited changes:** edits to marks, grades, attendance, accounts and roster actions are logged with a reason where required.
+
+### Known limitations
+- The ML models use synthetic data; metrics describe the generator, not real students.
+- Rate limits are kept in memory in a single process (fine for one Render instance; use a shared store such as Redis for several).
+- The audit log is append-only in the application but not tamper-proof against someone with direct database access.
+- Sessions use a shared HS256 secret; rotating `SECRET_KEY` signs everyone out.
+- Schema changes are applied by a small start-up upgrader, not by Alembic migrations.
+- Free-tier hosting: cold starts after idle periods, and Neon's free storage (0.5 GB) also holds uploaded files.
 
 ---
 
 ## 📜 License
-This project is open-source and available under the [MIT License](LICENSE).
+
+This project is open-source and available under the [MIT License](https://github.com/ghketan/Edwise/blob/main/LICENSE).

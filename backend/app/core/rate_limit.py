@@ -133,10 +133,21 @@ REGISTER_FAILS_PER_PAIR = SlidingWindowLimiter(limit=5, window_seconds=3600)  # 
 REGISTER_FAILS_PER_IP = SlidingWindowLimiter(limit=15, window_seconds=3600)
 PASSWORD_FAILS_PER_USER = SlidingWindowLimiter(limit=5, window_seconds=900)
 
+# Per-user budgets for signed-in users on the endpoints that cost real resources (memory, CPU, database
+# space) or that create content other people will see. Generous for normal use; they stop scripts and mistakes.
+UPLOADS_PER_USER = SlidingWindowLimiter(limit=30, window_seconds=3600)          # assignment files, datesheets
+CSV_IMPORTS_PER_USER = SlidingWindowLimiter(limit=20, window_seconds=3600)      # marks CSV import
+EXPORTS_PER_USER = SlidingWindowLimiter(limit=20, window_seconds=600)           # PDF / Excel reports
+SIMULATOR_PER_USER = SlidingWindowLimiter(limit=120, window_seconds=60)         # what-if predictions (slider drags)
+DOUBTS_PER_USER = SlidingWindowLimiter(limit=20, window_seconds=3600)           # new student doubts
+ANNOUNCEMENTS_PER_USER = SlidingWindowLimiter(limit=20, window_seconds=3600)    # new notices
+
 ALL_LIMITERS = (
     LOGIN_REQUESTS_PER_IP, REGISTER_REQUESTS_PER_IP, REFRESH_REQUESTS_PER_IP,
     LOGIN_FAILS_PER_PAIR, LOGIN_FAILS_PER_IP,
     REGISTER_FAILS_PER_PAIR, REGISTER_FAILS_PER_IP, PASSWORD_FAILS_PER_USER,
+    UPLOADS_PER_USER, CSV_IMPORTS_PER_USER, EXPORTS_PER_USER, SIMULATOR_PER_USER,
+    DOUBTS_PER_USER, ANNOUNCEMENTS_PER_USER,
 )
 
 

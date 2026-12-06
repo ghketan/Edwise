@@ -9,10 +9,12 @@ from backend.app.api.deps import (
     check_teacher_scope,
     get_current_user,
     get_db,
+    limit_per_user,
     require_student,
     require_teacher_or_admin,
 )
 from backend.app.core.config import settings
+from backend.app.core.rate_limit import UPLOADS_PER_USER
 from backend.app.core.exceptions import ForbiddenError, NotFoundError, ValidationError
 from backend.app.core.file_store import delete_file, display_name, read_file, save_file
 from backend.app.core.uploads import content_matches_extension, make_stored_name, read_limited
@@ -203,7 +205,11 @@ def api_submit_assignment(
 ALLOWED_SUBMISSION_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".doc", ".docx", ".txt"}
 
 
-@router.post("/{assignment_id}/submit-file", response_model=SubmissionResponse)
+@router.post(
+    "/{assignment_id}/submit-file",
+    response_model=SubmissionResponse,
+    dependencies=[Depends(limit_per_user(UPLOADS_PER_USER))],
+)
 def api_submit_assignment_file(
     assignment_id: int,
     file: UploadFile = File(...),

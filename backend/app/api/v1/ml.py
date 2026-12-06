@@ -7,11 +7,13 @@ from backend.app.api.deps import (
     check_student_scope,
     get_current_user,
     get_db,
+    limit_per_user,
     require_admin,
     require_teacher_or_admin,
 )
 from backend.app.models.ml import ModelRegistry
 from backend.app.core.exceptions import ServiceUnavailableError
+from backend.app.core.rate_limit import SIMULATOR_PER_USER
 from backend.app.models.user import User, UserRole
 from backend.app.schemas.ml import (
     ClusterExplorationResponse,
@@ -91,7 +93,7 @@ def api_get_feature_drift(
 sim_limit = asyncio.Semaphore(2)
 
 
-@router.post("/predict-live", response_model=LivePredictOutput)
+@router.post("/predict-live", response_model=LivePredictOutput, dependencies=[Depends(limit_per_user(SIMULATOR_PER_USER))])
 async def api_predict_live(
     payload: LivePredictInput,
     db: Session = Depends(get_db),

@@ -6,11 +6,13 @@ from backend.app.api.deps import (
     get_current_user,
     get_db,
     get_student_class_section,
+    limit_per_user,
     load_teacher_scope,
     require_student,
     require_teacher_or_admin,
 )
 from backend.app.core.exceptions import ConflictError, NotFoundError, ValidationError
+from backend.app.core.rate_limit import DOUBTS_PER_USER
 from backend.app.models.academics import DoubtQuestion
 from backend.app.models.institution import Subject
 from backend.app.models.user import User, UserRole
@@ -22,7 +24,7 @@ from backend.app.services.institution_service import get_class_subjects
 router = APIRouter(prefix="/doubts", tags=["Doubts & Guidance"])
 
 
-@router.post("", response_model=DoubtResponse)
+@router.post("", response_model=DoubtResponse, dependencies=[Depends(limit_per_user(DOUBTS_PER_USER))])
 def api_create_doubt(
     payload: DoubtCreate,
     db: Session = Depends(get_db),

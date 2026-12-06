@@ -8,11 +8,13 @@ from backend.app.api.deps import (
     get_current_user,
     get_db,
     get_student_class_section,
+    limit_per_user,
     require_teacher_or_admin,
     teacher_allowed_sections,
     teacher_student_subject_ids,
 )
 from backend.app.core.exceptions import NotFoundError, ValidationError
+from backend.app.core.rate_limit import CSV_IMPORTS_PER_USER
 from backend.app.models.academics import Exam
 from backend.app.models.user import User, UserRole
 from backend.app.schemas.academics import MarkResponse, MarksBulkSave
@@ -130,7 +132,7 @@ def api_get_student_marks(
     )
 
 
-@router.post("/upload-csv")
+@router.post("/upload-csv", dependencies=[Depends(limit_per_user(CSV_IMPORTS_PER_USER))])
 async def api_upload_marks_csv(
     file: UploadFile = File(...),
     session_id: int = Form(...),

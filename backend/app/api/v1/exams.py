@@ -10,9 +10,11 @@ from backend.app.api.deps import (
     check_teacher_scope,
     get_current_user,
     get_db,
+    limit_per_user,
     require_teacher_or_admin,
 )
 from backend.app.core.config import settings
+from backend.app.core.rate_limit import UPLOADS_PER_USER
 from backend.app.core.exceptions import NotFoundError, ValidationError
 from backend.app.core.file_store import delete_file, display_name, guess_content_type, read_file, save_file
 from backend.app.core.uploads import content_matches_extension, make_stored_name, read_limited
@@ -180,7 +182,7 @@ def api_get_exam(
     return _enrich_exam(exam, today)
 
 
-@router.post("/{exam_id}/datesheet")
+@router.post("/{exam_id}/datesheet", dependencies=[Depends(limit_per_user(UPLOADS_PER_USER))])
 def api_upload_exam_datesheet(
     exam_id: int,
     file: UploadFile = File(...),

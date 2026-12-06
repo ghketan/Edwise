@@ -244,3 +244,18 @@ def test_teacher_class_export_only_contains_their_sections(client):
     ws = openpyxl.load_workbook(io.BytesIO(r.content)).active
     flat = [str(c.value) for row in ws.iter_rows() for c in row if c.value is not None]
     assert "S_A" in flat and "S_B" not in flat
+
+
+# ------------------------------------------------------------------------------------------- per-user budgets
+
+def test_per_user_budget_stops_runaway_posting_without_affecting_other_users(client):
+    body = {"session_id": ids["session"], "class_id": ids["cls"], "title": "Notice", "content": "x"}
+    mine = token(client, "T_MATH")
+    statuses = [client.post(f"{API}/announcements", headers=mine, json=body).status_code for _ in range(21)]
+    assert statuses[:20] == [200] * 20 and statuses[20] == 429
+
+    blocked = client.post(f"{API}/announcements", headers=mine, json=body)
+    assert blocked.status_code == 429 and "retry-after" in blocked.headers
+
+    other = client.post(f"{API}/announcements", headers=token(client, "T_SCI"), json=body)
+    assert other.status_code == 200  # another user's budget is untouched

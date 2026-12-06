@@ -6,9 +6,11 @@ from backend.app.api.deps import (
     get_current_user,
     get_db,
     get_student_class_section,
+    limit_per_user,
     load_teacher_scope,
     require_teacher_or_admin,
 )
+from backend.app.core.rate_limit import ANNOUNCEMENTS_PER_USER
 from backend.app.core.exceptions import ForbiddenError
 from backend.app.models.institution import Class, Enrollment
 from backend.app.models.user import User, UserRole
@@ -22,7 +24,7 @@ from backend.app.services.academics_service import (
 router = APIRouter(prefix="/announcements", tags=["Notice Board & Announcements"])
 
 
-@router.post("", response_model=AnnouncementResponse)
+@router.post("", response_model=AnnouncementResponse, dependencies=[Depends(limit_per_user(ANNOUNCEMENTS_PER_USER))])
 def api_create_announcement(
     payload: AnnouncementCreate,
     db: Session = Depends(get_db),

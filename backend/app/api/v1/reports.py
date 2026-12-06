@@ -9,11 +9,13 @@ from backend.app.api.deps import (
     check_teacher_class_scope,
     get_current_user,
     get_db,
+    limit_per_user,
     require_teacher_or_admin,
     teacher_class_limits,
     teacher_student_subject_ids,
 )
 from backend.app.core.exceptions import ServiceUnavailableError
+from backend.app.core.rate_limit import EXPORTS_PER_USER
 from backend.app.models.user import User, UserRole
 from backend.app.services.audit_service import create_audit_entry
 from backend.app.services.report_service import (
@@ -47,7 +49,7 @@ def _student_subjects_for(db: Session, user: User, student_id: int, session_id: 
     return None
 
 
-@router.get("/student/{student_id}/pdf")
+@router.get("/student/{student_id}/pdf", dependencies=[Depends(limit_per_user(EXPORTS_PER_USER))])
 def api_student_report_pdf(
     student_id: int,
     session_id: int,
@@ -85,7 +87,7 @@ def api_student_report_pdf(
     )
 
 
-@router.get("/student/{student_id}/excel")
+@router.get("/student/{student_id}/excel", dependencies=[Depends(limit_per_user(EXPORTS_PER_USER))])
 def api_student_report_excel(
     student_id: int,
     session_id: int,
@@ -123,7 +125,7 @@ def api_student_report_excel(
     )
 
 
-@router.get("/class/{class_id}/excel")
+@router.get("/class/{class_id}/excel", dependencies=[Depends(limit_per_user(EXPORTS_PER_USER))])
 def api_class_report_excel(
     class_id: int,
     session_id: int,

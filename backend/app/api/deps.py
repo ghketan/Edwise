@@ -6,7 +6,7 @@ from backend.app.core.config import settings
 from backend.app.core.database import get_db
 from backend.app.core.exceptions import ForbiddenError, NotFoundError, UnauthorizedError
 from backend.app.core.logging import request_id_ctx, user_id_ctx
-from backend.app.core.rate_limit import extract_client_ip
+from backend.app.core.rate_limit import SlidingWindowLimiter, extract_client_ip
 from backend.app.core.scope import TeacherScope
 from backend.app.core.security import decode_token
 from backend.app.models.institution import AcademicSession, ClassSubjectTeacher, Enrollment, Student, Teacher
@@ -105,6 +105,17 @@ require_admin = require_roles(UserRole.ADMINISTRATOR)
 require_teacher = require_roles(UserRole.TEACHER)
 require_teacher_or_admin = require_roles(UserRole.TEACHER, UserRole.ADMINISTRATOR)
 require_student = require_roles(UserRole.STUDENT)
+
+
+def limit_per_user(limiter: SlidingWindowLimiter):
+    """
+    Route dependency: counts one call against the signed-in user's budget and answers HTTP 429 (with Retry-After)
+    once it is used up. Use as  dependencies=[Depends(limit_per_user(UPLOADS_PER_USER))]  on a route. The user lookup
+    is shared with the route's own get_current_user dependency (FastAPI resolves it once per request).
+    """
+    def _limit(current_user: User = Depends(get_current_user)) -> None:
+        limiter.check_and_hit(str(current_user.id))
+    return _limit
 
 
 def get_active_session_id(db: Session) -> Optional[int]:
