@@ -13,6 +13,11 @@ Optional, for the checks that need an account:
     --claim ADMISSION:CLASS_ID:CODE:NEWPASSWORD
                                          roster-claim test, e.g. STU1003:1:DEMO-CLAIM:Smoke-Test-Pw-123.
                                          This CONSUMES the claim code (it can only be claimed once).
+    --full-claim-test --admin-username A --admin-password P [--class-id N]
+                                         end-to-end claim chain WITHOUT touching the demo codes: an administrator
+                                         imports a throw-away student, the script claims it with the issued code,
+                                         signs in, then deactivates the account. Leaves one inactive user and one
+                                         roster row named SMOKE<hex> behind (they cannot be deleted through the API).
 
 Options: --skip-lockout, --skip-413, --timeout SECONDS.   Exit code 0 = no FAIL, 1 = at least one FAIL.
 
@@ -46,7 +51,7 @@ def check(ok: bool, name: str, detail_if_fail: str = "") -> bool:
     return ok
 
 
-def request(method, url, headers=None, body=None, timeout=60, declared_length=None):
+def request(method, url, headers=None, body=None, timeout=60, declared_length=None, raw_body=None):
     """Return (status, lower-cased headers, body bytes). No redirects are followed."""
     u = urlparse(url)
     conn_cls = http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection
@@ -58,6 +63,9 @@ def request(method, url, headers=None, body=None, timeout=60, declared_length=No
     if body is not None:
         payload = json.dumps(body).encode("utf-8")
         hdrs.setdefault("Content-Type", "application/json")
+    if raw_body is not None:
+        payload = raw_body
+        hdrs.setdefault("Content-Type", "application/json")
     try:
         if declared_length is not None:
             # Announce a huge body without sending it: the server must refuse on the header alone.
@@ -67,7 +75,12 @@ def request(method, url, headers=None, body=None, timeout=60, declared_length=No
             conn.putheader("Content-Length", str(declared_length))
             conn.endheaders()
         else:
-            conn.request(method, path, body=payload, headers=hdrs)
+            try:
+                conn.request(method, path, body=payload, headers=hdrs)
+            except (BrokenPipeError, ConnectionResetError):
+                # The server answered (e.g. 413) and hung up while we were still sending a large body:
+                # the response may still be readable.
+                pass
         resp = conn.getresponse()
         data = resp.read()
         return resp.status, {k.lower(): v for k, v in resp.getheaders()}, data
@@ -224,12 +237,21 @@ def check_lockout(api: str, timeout: int) -> None:
 
 def check_body_limit(api: str, timeout: int) -> None:
     print("\n== Request size guard ==")
+    # 1) an announced 20 MB body: cloud edges often close the connection before the app can answer
     try:
         status, _, _ = request("POST", api + "/api/v1/auth/login", timeout=min(timeout, 20), declared_length=20 * 1024 * 1024)
+        check(status == 413, "announced 20 MB request is refused with 413", f"status={status}")
     except (OSError, http.client.HTTPException) as exc:
-        record("WARN", "oversized request is refused with 413", f"inconclusive ({type(exc).__name__}); a proxy may close the connection first")
-        return
-    check(status == 413, "oversized request is refused with 413", f"status={status}")
+        record("WARN", "announced 20 MB request is refused with 413",
+               f"inconclusive ({type(exc).__name__}): the hosting edge closed the connection first")
+    # 2) a real body just over the application's 8 MB limit: this one reaches the app and proves its own guard
+    try:
+        status, _, body = request("POST", api + "/api/v1/auth/login", timeout=max(timeout, 60),
+                                  raw_body=b" " * (8 * 1024 * 1024 + 1024))
+        check(status == 413, "real 8 MB + 1 KB request is refused with 413 by the application", f"status={status} body={body[:100]!r}")
+    except (OSError, http.client.HTTPException) as exc:
+        record("WARN", "real 8 MB + 1 KB request is refused with 413",
+               f"inconclusive ({type(exc).__name__}): the connection was closed before a response was read")
 
 
 def check_session_lifecycle(api: str, username: str, password: str, timeout: int) -> None:
@@ -282,6 +304,59 @@ def check_claim(api: str, spec: str, timeout: int) -> None:
     check(status == 200, "the claimed account can sign in", f"status={status}")
 
 
+def check_full_claim_chain(api: str, admin_user: str, admin_password: str, class_id, timeout: int) -> None:
+    print("\n== End-to-end roster claim (throw-away student; demo claim codes untouched) ==")
+    status, _, body = request("POST", api + "/api/v1/auth/login", timeout=timeout,
+                              body={"username": admin_user, "password": admin_password})
+    admin = as_json(body) or {}
+    if not check(status == 200 and "access_token" in admin, "administrator sign-in", f"status={status}"):
+        return
+    if admin.get("must_change_password"):
+        record("WARN", "administrator must change the password first", "sign in via the app once, then rerun")
+        return
+    auth = {"Authorization": f"Bearer {admin['access_token']}"}
+
+    if class_id is None:
+        status, _, body = request("GET", api + "/api/v1/institution/classes", timeout=timeout)
+        classes = as_json(body) or []
+        if not check(status == 200 and bool(classes), "a class exists to import into", f"status={status}"):
+            return
+        class_id = classes[0]["id"]
+
+    admission = "SMOKE" + secrets.token_hex(3).upper()
+    status, _, body = request("POST", api + "/api/v1/institution/roster/import", headers=auth, timeout=timeout,
+                              body={"students": [{"admission_number": admission, "full_name": "Smoke Test Student", "class_id": class_id}]})
+    data = as_json(body) or {}
+    codes = data.get("claim_codes") or []
+    if not check(status == 200 and data.get("imported") == 1 and len(codes) == 1 and bool(codes[0].get("claim_code")),
+                 "roster import issues a one-time claim code", f"status={status} body={body[:160]!r}"):
+        return
+    code = codes[0]["claim_code"]
+    password = "Smoke-" + secrets.token_urlsafe(12)
+    payload = {"admission_number": admission, "class_id": class_id, "claim_code": code, "password": password}
+
+    status, _, _ = request("POST", api + "/api/v1/auth/register-student", timeout=timeout,
+                           body={**payload, "claim_code": "ZZZZ-ZZZZ-ZZZZ"})
+    check(status == 400, "a wrong code does not claim the account", f"status={status}")
+    status, _, body = request("POST", api + "/api/v1/auth/register-student", timeout=timeout, body=payload)
+    check(status == 201 and (as_json(body) or {}).get("status") == "activated", "the issued code claims the account", f"status={status}")
+    status, _, _ = request("POST", api + "/api/v1/auth/register-student", timeout=timeout, body=payload)
+    check(status == 400, "the code cannot be used a second time", f"status={status}")
+    status, _, body = request("POST", api + "/api/v1/auth/login", timeout=timeout, body={"username": admission, "password": password})
+    check(status == 200, "the new student can sign in", f"status={status}")
+
+    # clean up: deactivate the throw-away account so it cannot be used again
+    status, _, body = request("GET", api + "/api/v1/users", headers=auth, timeout=timeout)
+    users = as_json(body) or []
+    match = next((u for u in users if isinstance(u, dict) and u.get("username") == admission), None)
+    if not check(match is not None, "throw-away account found for clean-up", f"status={status}"):
+        return
+    status, _, _ = request("PUT", api + f"/api/v1/users/{match['id']}", headers=auth, timeout=timeout, body={"is_active": False})
+    check(status == 200, "throw-away account deactivated", f"status={status}")
+    status, _, _ = request("POST", api + "/api/v1/auth/login", timeout=timeout, body={"username": admission, "password": password})
+    check(status == 401, "a deactivated account cannot sign in", f"status={status}")
+
+
 # ------------------------------------------------------------------------------------------- frontend checks
 
 def check_frontend(frontend: str, api: str, timeout: int) -> None:
@@ -310,6 +385,11 @@ def main() -> int:
     parser.add_argument("--username")
     parser.add_argument("--password")
     parser.add_argument("--claim", help="ADMISSION:CLASS_ID:CODE:NEWPASSWORD (consumes the claim code)")
+    parser.add_argument("--full-claim-test", action="store_true",
+                        help="import a throw-away student, claim it, sign in, deactivate (needs --admin-username/--admin-password)")
+    parser.add_argument("--admin-username")
+    parser.add_argument("--admin-password")
+    parser.add_argument("--class-id", type=int, help="class for the throw-away student (default: first class)")
     parser.add_argument("--skip-lockout", action="store_true")
     parser.add_argument("--skip-413", action="store_true")
     parser.add_argument("--timeout", type=int, default=60)
@@ -347,6 +427,14 @@ def main() -> int:
         run_group("roster claim", check_claim, api, args.claim, args.timeout)
     else:
         record("SKIP", "roster-claim test", "pass --claim ADMISSION:CLASS_ID:CODE:NEWPASSWORD")
+    if args.full_claim_test:
+        if args.admin_username and args.admin_password:
+            run_group("full claim chain", check_full_claim_chain, api, args.admin_username, args.admin_password,
+                      args.class_id, args.timeout)
+        else:
+            record("FAIL", "--full-claim-test", "needs --admin-username and --admin-password")
+    else:
+        record("SKIP", "end-to-end claim chain", "pass --full-claim-test --admin-username ... --admin-password ...")
     if frontend:
         run_group("frontend", check_frontend, frontend, api, args.timeout)
     else:

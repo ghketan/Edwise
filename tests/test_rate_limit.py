@@ -68,3 +68,25 @@ def test_client_ip_ignores_spoofed_left_entries():
     assert rl.extract_client_ip("not-an-ip", "10.0.0.1", 1) == "10.0.0.1"
     assert rl.extract_client_ip(None, None, 1) == "unknown"
     assert rl.extract_client_ip("2001:db8::1", "10.0.0.1", 1) == "2001:db8::1"
+
+
+def test_ipv6_clients_are_limited_per_slash64_not_per_address():
+    key = rl.limiter_key_for_ip
+    a = "2401:4900:1c70:b7c5:8c59:5364:9f04:57ba"
+    b = "2401:4900:1c70:b7c5:1111:2222:3333:4444"   # same /64, different address
+    c = "2401:4900:1c70:b7c6:8c59:5364:9f04:57ba"   # next /64
+    assert key(a) == key(b) == "2401:4900:1c70:b7c5::/64"
+    assert key(c) != key(a)
+    assert key("203.0.113.9") == "203.0.113.9"               # IPv4 unchanged
+    assert key("::ffff:203.0.113.9") == "203.0.113.9"        # IPv4-mapped counts as IPv4
+    assert key("not-an-ip") == "not-an-ip" and key("unknown") == "unknown"
+
+    # and the limiter really cannot be reset by rotating addresses inside one /64
+    lim = rl.SlidingWindowLimiter(limit=3, window_seconds=60)
+    for host in range(3):
+        lim.hit(key(f"2401:4900:1c70:b7c5::{host + 1}"))
+    try:
+        lim.check(key("2401:4900:1c70:b7c5:dead:beef:0:1"))
+        assert False, "a fresh address in the same /64 must share the budget"
+    except rl.RateLimitExceeded:
+        pass

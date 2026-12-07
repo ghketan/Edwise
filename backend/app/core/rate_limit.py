@@ -40,6 +40,24 @@ def extract_client_ip(xff_header: Optional[str], peer_host: Optional[str], trust
     return peer
 
 
+def limiter_key_for_ip(ip: str) -> str:
+    """
+    Identity used for per-IP limits. A single IPv6 connection normally controls a whole /64 network (about
+    1.8e19 addresses), so keying on the exact address would let one client rotate addresses and reset every limit.
+    IPv6 clients are therefore keyed by their /64 prefix; IPv4-mapped IPv6 addresses count as the IPv4 address.
+    (Logs still record the exact address.)
+    """
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if isinstance(addr, ipaddress.IPv6Address):
+        if addr.ipv4_mapped is not None:
+            return str(addr.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{addr}/64", strict=False))
+    return str(addr)
+
+
 class SlidingWindowLimiter:
     def __init__(
         self,

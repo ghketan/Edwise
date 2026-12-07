@@ -20,8 +20,11 @@ python scripts/smoke_test.py \
 - The first request may take up to a minute while the free Render service wakes up; the script waits.
 - `--username/--password` must be a **dedicated test account** (create one in Admin -> Users, sign in once to replace
   its password, then use it here). Shared demo accounts are exempt from logout revocation on purpose, so they would "fail".
-- `--claim STU1003:<class id>:DEMO-CLAIM:<new password>` tests the roster claim but **uses up** that code (reset it by
-  re-running the demo seed or re-issuing codes from the roster page).
+- `--full-claim-test --admin-username <admin> --admin-password <pw>` runs the whole claim chain **without touching the
+  demo codes**: the admin imports a throw-away student, the script claims it with the issued code, signs in and
+  deactivates it again. It leaves one inactive user and one roster row named `SMOKE<hex>` (the API cannot delete them).
+- `--claim STU1003:<class id>:DEMO-CLAIM:<new password>` tests the roster claim with a demo code but **uses it up**
+  (a claimed student cannot be re-claimed; prefer `--full-claim-test`).
 - The lock-out test uses a made-up username, so no real account is ever locked. Running the script several times in a row
   can trip the per-IP limits (it then reports a WARN, not a FAIL; wait 15 minutes).
 - Exit code 0 = no FAIL. Anything FAIL: see the table at the bottom.
@@ -31,6 +34,8 @@ The script cannot see server logs, so this is manual:
 1. `curl ifconfig.me` -> note your public IP.
 2. Make one failed sign-in from that machine, then open the Render log and find `security event=login_failed ip=...`.
 3. The logged `ip` must be yours.
+   - Using IPv6? The log shows your full address, but the limits count the whole `/64` prefix as one client (a single IPv6
+     connection controls billions of addresses), so rotating addresses does not reset a lock-out.
 4. Repeat with `curl -s -X POST <api>/api/v1/auth/login -H "Content-Type: application/json" -H "X-Forwarded-For: 1.2.3.4" -d '{"username":"x","password":"y"}'`
    - the logged `ip` must **still be yours**, not `1.2.3.4`.
 5. Wrong (a Cloudflare/internal address, or `1.2.3.4`)? Try `TRUSTED_PROXY_HOPS=2`, redeploy, repeat.
@@ -69,4 +74,4 @@ The script cannot see server logs, so this is manual:
 | Lock-out not triggered with forged `X-Forwarded-For` | `TRUSTED_PROXY_HOPS` too high, or code that trusts the left-most entry |
 | OLD token still works after logout | you used a shared demo account (exempt), or the `token_version` column was not added |
 | Claim returns 400 for the right code | the roster row has no claim code (re-issue from the roster page) or the class id is wrong |
-| 413 check is a WARN | a proxy closed the connection first; not a failure by itself |
+| 413 announced-body check is a WARN | the hosting edge closed the connection first (normal on Render). The second probe (a real 8 MB + 1 KB body) must PASS; if it is also a WARN the app's own guard is unconfirmed |

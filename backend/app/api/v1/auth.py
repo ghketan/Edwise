@@ -6,6 +6,7 @@ from backend.app.core.rate_limit import (
     LOGIN_FAILS_PER_IP,
     LOGIN_FAILS_PER_PAIR,
     LOGIN_REQUESTS_PER_IP,
+    limiter_key_for_ip,
     PASSWORD_FAILS_PER_USER,
     REFRESH_REQUESTS_PER_IP,
     REGISTER_FAILS_PER_IP,
@@ -45,15 +46,16 @@ def login(request: LoginRequest, http_req: Request, db: Session = Depends(get_db
     Rate limited per IP, plus a short lock-out after repeated failures for the same IP + username.
     """
     ip = get_client_ip(http_req)
-    pair_key = f"{ip}|{request.username.strip().lower()}"
-    LOGIN_REQUESTS_PER_IP.check_and_hit(ip)
+    limit_ip = limiter_key_for_ip(ip)  # IPv6 clients are limited per /64, not per single address
+    pair_key = f"{limit_ip}|{request.username.strip().lower()}"
+    LOGIN_REQUESTS_PER_IP.check_and_hit(limit_ip)
     LOGIN_FAILS_PER_PAIR.check(pair_key)
-    LOGIN_FAILS_PER_IP.check(ip)
+    LOGIN_FAILS_PER_IP.check(limit_ip)
 
     user = authenticate_user(db, request.username, request.password)
     if not user:
         LOGIN_FAILS_PER_PAIR.hit(pair_key)
-        LOGIN_FAILS_PER_IP.hit(ip)
+        LOGIN_FAILS_PER_IP.hit(limit_ip)
         log_security_event("login_failed", ip, request.username)
         raise UnauthorizedError("Invalid username or password")
 
@@ -72,14 +74,15 @@ def register_student(
     Every failure to identify the roster row returns the same 400 message (no enumeration).
     """
     ip = get_client_ip(http_req)
-    pair_key = f"{ip}|{request.admission_number.strip().lower()}"
-    REGISTER_REQUESTS_PER_IP.check_and_hit(ip)
+    limit_ip = limiter_key_for_ip(ip)
+    pair_key = f"{limit_ip}|{request.admission_number.strip().lower()}"
+    REGISTER_REQUESTS_PER_IP.check_and_hit(limit_ip)
     REGISTER_FAILS_PER_PAIR.check(pair_key)
-    REGISTER_FAILS_PER_IP.check(ip)
+    REGISTER_FAILS_PER_IP.check(limit_ip)
 
     if not register_student_account(db, request, client_ip=ip):
         REGISTER_FAILS_PER_PAIR.hit(pair_key)
-        REGISTER_FAILS_PER_IP.hit(ip)
+        REGISTER_FAILS_PER_IP.hit(limit_ip)
         log_security_event("claim_failed", ip, request.admission_number)
         raise BadRequestError(CLAIM_FAILURE_MESSAGE)
 
@@ -89,7 +92,7 @@ def register_student(
 
 @router.post("/refresh", response_model=Token)
 def refresh_token(request: RefreshTokenRequest, http_req: Request, db: Session = Depends(get_db)):
-    REFRESH_REQUESTS_PER_IP.check_and_hit(get_client_ip(http_req))
+    REFRESH_REQUESTS_PER_IP.check_and_hit(limiter_key_for_ip(get_client_ip(http_req)))
     return refresh_user_token(db, request.refresh_token)
 
 
