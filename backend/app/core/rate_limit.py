@@ -40,6 +40,19 @@ def extract_client_ip(xff_header: Optional[str], peer_host: Optional[str], trust
     return peer
 
 
+def sanitize_forwarded_for(value: Optional[str], max_length: int = 200) -> str:
+    """
+    X-Forwarded-For rendered for the security log, so the number of proxies in front of the app can be read off a
+    single line. The header is client-influenced, so only characters that can appear in IP lists are kept
+    (no quotes, newlines or control characters: it cannot forge log lines) and the length is capped.
+    """
+    if not value:
+        return "-"
+    cleaned = "".join(ch for ch in value if ch in "0123456789abcdefABCDEF:., ")
+    cleaned = " ".join(cleaned.split())
+    return (cleaned[:max_length] + "...") if len(cleaned) > max_length else (cleaned or "-")
+
+
 def limiter_key_for_ip(ip: str) -> str:
     """
     Identity used for per-IP limits. A single IPv6 connection normally controls a whole /64 network (about

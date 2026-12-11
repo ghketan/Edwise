@@ -4,7 +4,7 @@ Run after every deploy that touches the backend, the headers or the auth code. A
 
 ## 0. Before deploying
 - Render env: `ENVIRONMENT=production`, `SECRET_KEY` (new, 32+ chars), `DATABASE_URL` (Neon, `sslmode=require`),
-  `TRUSTED_PROXY_HOPS=1`, `DEMO_MODE=true` for the public demo only, optional `FILE_STORAGE=db` (default).
+  `TRUSTED_PROXY_HOPS=2` (Render sits behind Cloudflare, so two proxies; measured on the live service), `DEMO_MODE=true` for the public demo only, optional `FILE_STORAGE=db` (default).
 - Cloudflare Pages env: `VITE_API_URL=https://<api>/api/v1`, `VITE_SHOW_DEMO=true` for the demo site only.
 - CI is green on the branch you are deploying (tests, pip-audit, bandit, npm audit, gitleaks).
 
@@ -38,7 +38,11 @@ The script cannot see server logs, so this is manual:
      connection controls billions of addresses), so rotating addresses does not reset a lock-out.
 4. Repeat with `curl -s -X POST <api>/api/v1/auth/login -H "Content-Type: application/json" -H "X-Forwarded-For: 1.2.3.4" -d '{"username":"x","password":"y"}'`
    - the logged `ip` must **still be yours**, not `1.2.3.4`.
-5. Wrong (a Cloudflare/internal address, or `1.2.3.4`)? Try `TRUSTED_PROXY_HOPS=2`, redeploy, repeat.
+5. The same log line also prints `xff="..."`, the raw header as the app received it, e.g. `xff="1.2.3.4, <your IP>, <Cloudflare IP>"`.
+   Your IP must be the **second from the right** when `TRUSTED_PROXY_HOPS=2` (the last entry is the Cloudflare edge). If the
+   chain ever has a different length (Render changes its setup), the count here is the number to use.
+6. Wrong (a Cloudflare/internal address, or `1.2.3.4`)? Adjust `TRUSTED_PROXY_HOPS` to match the `xff` entry that is YOUR address
+   (counting from the right), redeploy, repeat.
    With `0` every visitor shares the proxy's address, so one person's failed sign-ins lock out everyone.
 
 ## 3. Startup log (Render -> Logs, right after the deploy)
@@ -71,7 +75,7 @@ The script cannot see server logs, so this is manual:
 | CORS refuses/accepts the wrong origin | `CORS_ALLOW_ORIGIN_REGEX` / `ALLOWED_ORIGINS` overridden on Render; the Pages project slug changed |
 | Frontend CSP missing | `public/_headers` not in the build output (`dist/_headers`), or the Pages build used an old commit |
 | CSP missing the API host | `connect-src` in `_headers` still has the old Render hostname |
-| Lock-out not triggered with forged `X-Forwarded-For` | `TRUSTED_PROXY_HOPS` too high, or code that trusts the left-most entry |
+| Lock-out FAILS (the script prints which case) | `TRUSTED_PROXY_HOPS` too LOW: the app keys on a rotating CDN address (Render: use 2). Or too HIGH: it keys on an entry the client can forge |
 | OLD token still works after logout | you used a shared demo account (exempt), or the `token_version` column was not added |
 | Claim returns 400 for the right code | the roster row has no claim code (re-issue from the roster page) or the class id is wrong |
 | 413 announced-body check is a WARN | the hosting edge closed the connection first (normal on Render). The second probe (a real 8 MB + 1 KB body) must PASS; if it is also a WARN the app's own guard is unconfirmed |

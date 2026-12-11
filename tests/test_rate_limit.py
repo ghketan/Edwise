@@ -90,3 +90,15 @@ def test_ipv6_clients_are_limited_per_slash64_not_per_address():
         assert False, "a fresh address in the same /64 must share the budget"
     except rl.RateLimitExceeded:
         pass
+
+
+def test_forwarded_for_is_safe_to_log():
+    f = rl.sanitize_forwarded_for
+    assert f(None) == "-" and f("") == "-"
+    assert f("1.2.3.4, 203.0.113.9,  172.70.1.2") == "1.2.3.4, 203.0.113.9, 172.70.1.2"
+    assert f("2001:db8::1, 10.0.0.1") == "2001:db8::1, 10.0.0.1"
+    # log-forging attempts lose every character that is not part of an IP list (no quotes, newlines, '=' or '<')
+    for attempt in ('1.2.3.4"\nevent=login_ok ip=9.9.9.9', '1.2.3.4" extra=1 <script>alert(1)</script>'):
+        cleaned = f(attempt)
+        assert all(ch not in cleaned for ch in '"\n\r=<>/()'), cleaned
+    assert len(f("1," * 500)) <= 203 and f("1," * 500).endswith("...")

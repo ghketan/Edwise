@@ -67,10 +67,13 @@ class Settings(BaseSettings):
     # Hard cap on how long one login can be kept alive by refreshing.
     SESSION_MAX_DAYS: int = 14
 
-    # Reverse-proxy handling. Render puts exactly one proxy in front of the app.
-    # The client IP is taken from X-Forwarded-For counting this many hops from
-    # the RIGHT (entries further left are client-controlled and untrusted).
-    # 0 disables X-Forwarded-For handling (local development).
+    # Reverse-proxy handling. The client IP is read from X-Forwarded-For counting this many entries from the RIGHT
+    # (entries further left are client-controlled and untrusted). Set it to the number of proxies in front of the app:
+    #   * Render (its edge is Cloudflare, followed by Render's own ingress)  -> 2   (measured on the live service)
+    #   * docker-compose with the bundled nginx                               -> 1
+    #   * app exposed directly / local development                            -> 0
+    # Too LOW and the app keys on a shared, rotating CDN address (limits can be dodged and unrelated visitors share a
+    # bucket); too HIGH and it keys on an entry the client can forge. Verify with the checklist after any change.
     TRUSTED_PROXY_HOPS: int = 0
 
     # Request size guard (bytes) applied via Content-Length before parsing.

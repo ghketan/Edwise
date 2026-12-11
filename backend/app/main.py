@@ -12,7 +12,7 @@ from backend.app.core.config import settings
 from backend.app.core.database import Base, engine
 from backend.app.core.exceptions import EdwiseException
 from backend.app.core.logging import logger, request_id_ctx, setup_logging, user_id_ctx
-from backend.app.core.rate_limit import RateLimitExceeded
+from backend.app.core.rate_limit import RateLimitExceeded, sanitize_forwarded_for
 from backend.app.core.schema_upgrades import ensure_schema_upgrades
 
 
@@ -183,7 +183,8 @@ async def edwise_exception_handler(request: Request, exc: EdwiseException):
 # Rate limiter -> HTTP 429
 @app.exception_handler(RateLimitExceeded)
 async def rate_limit_exception_handler(request: Request, exc: RateLimitExceeded):
-    logger.warning(f"security event=rate_limited ip={get_client_ip(request)} path={request.url.path}")
+    xff = sanitize_forwarded_for(request.headers.get("x-forwarded-for"))
+    logger.warning(f'security event=rate_limited ip={get_client_ip(request)} path={request.url.path} xff="{xff}"')
     return JSONResponse(
         status_code=429,
         content={"detail": "Too many attempts. Please wait a little and try again."},

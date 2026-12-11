@@ -12,6 +12,7 @@ from backend.app.core.rate_limit import (
     REGISTER_FAILS_PER_IP,
     REGISTER_FAILS_PER_PAIR,
     REGISTER_REQUESTS_PER_IP,
+    sanitize_forwarded_for,
 )
 from backend.app.models.user import User
 from backend.app.schemas.auth import (
@@ -56,7 +57,7 @@ def login(request: LoginRequest, http_req: Request, db: Session = Depends(get_db
     if not user:
         LOGIN_FAILS_PER_PAIR.hit(pair_key)
         LOGIN_FAILS_PER_IP.hit(limit_ip)
-        log_security_event("login_failed", ip, request.username)
+        log_security_event("login_failed", ip, request.username, xff=sanitize_forwarded_for(http_req.headers.get("x-forwarded-for")))
         raise UnauthorizedError("Invalid username or password")
 
     LOGIN_FAILS_PER_PAIR.reset(pair_key)
@@ -83,7 +84,7 @@ def register_student(
     if not register_student_account(db, request, client_ip=ip):
         REGISTER_FAILS_PER_PAIR.hit(pair_key)
         REGISTER_FAILS_PER_IP.hit(limit_ip)
-        log_security_event("claim_failed", ip, request.admission_number)
+        log_security_event("claim_failed", ip, request.admission_number, xff=sanitize_forwarded_for(http_req.headers.get("x-forwarded-for")))
         raise BadRequestError(CLAIM_FAILURE_MESSAGE)
 
     REGISTER_FAILS_PER_PAIR.reset(pair_key)
@@ -124,7 +125,7 @@ def change_own_password(
         )
     except BadRequestError:
         PASSWORD_FAILS_PER_USER.hit(key)
-        log_security_event("password_change_failed", ip, current_user.username)
+        log_security_event("password_change_failed", ip, current_user.username, xff=sanitize_forwarded_for(http_req.headers.get("x-forwarded-for")))
         raise
     PASSWORD_FAILS_PER_USER.reset(key)
     return tokens

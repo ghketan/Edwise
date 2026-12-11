@@ -211,7 +211,7 @@ Create a **Web Service** from the repository using the **Docker** runtime (the r
 | `ENVIRONMENT` | `production` (disables `/docs`, enables strict settings and HSTS) |
 | `SECRET_KEY` | a unique random value, 32+ characters: `python -c "import secrets; print(secrets.token_urlsafe(48))"` |
 | `DATABASE_URL` | the Neon connection string |
-| `TRUSTED_PROXY_HOPS` | `1` — then verify the logged client IP (see the checklist) |
+| `TRUSTED_PROXY_HOPS` | `2` on Render (Cloudflare edge + Render ingress); `1` behind the bundled nginx; verify the logged client IP (see the checklist) |
 | `DEMO_MODE` | `true` **only** for the public demo; unset for real use |
 | `FILE_STORAGE` | `db` (default: uploads are kept in PostgreSQL and survive redeploys) |
 | `ALLOWED_ORIGINS` | optional exact extra origins (comma-separated); the Cloudflare project is allowed by default |

@@ -213,26 +213,44 @@ def check_login_and_claim_errors(api: str, timeout: int) -> None:
           "privacy notice is the corrected version", "old claims (cryptographic ledger / OTP) still present")
 
 
-def check_lockout(api: str, timeout: int) -> None:
-    print("\n== Sign-in lock-out ==")
-    username = f"smoke-lock-{secrets.token_hex(4)}"  # nonexistent: no real account is ever locked
-    statuses = []
-    for i in range(6):
-        # A different forged X-Forwarded-For on every attempt: the lock-out must not care.
-        forged = f"10.{secrets.randbelow(250)}.{secrets.randbelow(250)}.{secrets.randbelow(250)}"
-        status, headers, _ = request("POST", api + "/api/v1/auth/login", timeout=timeout,
-                                     headers={"X-Forwarded-For": forged},
+def _lockout_probe(api: str, timeout: int, forge: bool):
+    """Six failed sign-ins for a made-up user (a real account is never locked). Fresh connection each time."""
+    username = f"smoke-lock-{secrets.token_hex(4)}"
+    statuses, headers = [], {}
+    for _ in range(6):
+        extra = {}
+        if forge:  # a different forged X-Forwarded-For on every attempt
+            extra["X-Forwarded-For"] = f"10.{secrets.randbelow(250)}.{secrets.randbelow(250)}.{secrets.randbelow(250)}"
+        status, headers, _ = request("POST", api + "/api/v1/auth/login", timeout=timeout, headers=extra,
                                      body={"username": username, "password": "wrong-password-x"})
         statuses.append(status)
-    if 429 in statuses[:5]:
-        record("WARN", "lock-out test", f"inconclusive, this IP was already throttled: {statuses}")
+    return statuses, headers
+
+
+def check_lockout(api: str, timeout: int) -> None:
+    print("\n== Sign-in lock-out ==")
+    plain, plain_headers = _lockout_probe(api, timeout, forge=False)
+    forged, _ = _lockout_probe(api, timeout, forge=True)
+    if 429 in plain[:5] or 429 in forged[:5]:
+        record("WARN", "lock-out test", f"inconclusive, this IP was already throttled: plain={plain} forged={forged}")
         return
-    ok = statuses[:5] == [401] * 5 and statuses[5] == 429
-    check(ok, "6th failed attempt is refused (429) even with forged X-Forwarded-For",
-          f"statuses={statuses}. If all are 401, the client IP can be spoofed: check TRUSTED_PROXY_HOPS")
-    if ok:
-        check("retry-after" in headers, "429 carries Retry-After")
-    print("       note: this cannot tell TRUSTED_PROXY_HOPS=0 from 1 - confirm once in the server log (checklist step 2).")
+    plain_ok = plain[:5] == [401] * 5 and plain[5] == 429
+    forged_ok = forged[:5] == [401] * 5 and forged[5] == 429
+    if plain_ok and forged_ok:
+        check(True, "6th failed attempt is refused (429), with and without a forged X-Forwarded-For")
+        check("retry-after" in plain_headers, "429 carries Retry-After")
+    elif not plain_ok and not forged_ok:
+        check(False, "sign-in lock-out triggers",
+              f"plain={plain} forged={forged}. The app is most likely keying on a shared, rotating proxy/CDN address: "
+              "TRUSTED_PROXY_HOPS is too LOW (behind Render's Cloudflare edge it must be 2)")
+    elif plain_ok and not forged_ok:
+        check(False, "a forged X-Forwarded-For cannot dodge the lock-out",
+              f"plain={plain} forged={forged}. The app trusts an entry the client controls: TRUSTED_PROXY_HOPS is too HIGH")
+    else:
+        check(False, "lock-out results are consistent", f"plain={plain} forged={forged}; unstable keying (likely a rotating proxy "
+              "address, TRUSTED_PROXY_HOPS too low). Rerun, then check the xff= field in the Render log")
+    print("       note: from outside this cannot confirm that the logged address is YOURS (a count that is wrong but sticky can still"
+          " pass); the Render log check in docs/POST_DEPLOY_CHECKLIST.md step 2 is authoritative.")
 
 
 def check_body_limit(api: str, timeout: int) -> None:

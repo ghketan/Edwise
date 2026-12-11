@@ -45,7 +45,9 @@ def log_security_event(event: str, ip: Optional[str], username: Optional[str] = 
     parts = [f"event={event}", f"ip={ip or 'unknown'}"]
     if username is not None:
         parts.append(f"user_tag={_user_tag(username)}")
-    parts.extend(f"{k}={v}" for k, v in extra.items())
+    for key, value in extra.items():
+        text = str(value)
+        parts.append(f'{key}="{text}"' if any(ch in text for ch in " ,") else f"{key}={text}")
     logger.warning("security " + " ".join(parts))
 
 
