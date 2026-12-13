@@ -43,7 +43,7 @@ class BadRequestError(EdwiseException):
 
 class PayloadTooLargeError(EdwiseException):
     def __init__(self, detail: str = "Payload too large"):
-        super().__init__(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail=detail)
+        super().__init__(status_code=413, detail=detail)
 
 
 class ServiceUnavailableError(EdwiseException):

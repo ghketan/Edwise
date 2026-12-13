@@ -8,6 +8,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 from backend.app.core.config import settings
 from backend.app.core.database import Base, SessionLocal, engine
 from backend.app.core.demo import DEMO_CLAIM_CODE
+from backend.app.core.migrations import migrate_database
 from backend.app.core.schema_upgrades import ensure_schema_upgrades
 from backend.app.core.security import get_password_hash, hash_claim_code
 from backend.app.models.academics import (
@@ -38,8 +39,9 @@ from backend.app.models.user import User, UserRole
 
 def seed_database():
     print("Beginning EDWISE database seeding...")
-    Base.metadata.create_all(bind=engine)
-    ensure_schema_upgrades(engine)
+    if migrate_database(engine) is None:     # migrations not in use (flag off / no baseline): legacy path
+        Base.metadata.create_all(bind=engine)
+        ensure_schema_upgrades(engine)
     db = SessionLocal()
 
     try:

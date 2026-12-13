@@ -45,6 +45,7 @@ class Settings(BaseSettings):
 
     # Database
     DATABASE_URL: str = "sqlite:///./edwise.db"
+    MIGRATE_ON_START: bool = False
 
     @field_validator("DATABASE_URL", mode="before")
     @classmethod

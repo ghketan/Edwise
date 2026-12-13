@@ -93,8 +93,8 @@ Two diagnostic failed sign-ins were sent right after Run #1 from this machine:
 | `2026-12-11T14:41:26Z` | `patch6_ip_forged` | `1.2.3.4` | `401 Unauthorized` |
 
 - **Observed Client Public Addresses at Probe Time:**
-  - IPv6: `2401:4900:1c6e:e2f4:51c5:b851:a1e6:36ae`
-  - IPv4: `223.178.210.126`
+  - IPv6: `<REDACTED_IPV6>`
+  - IPv4: `<REDACTED_IPV4>`
 - **What to confirm in Render → Logs (around `14:41:24Z–14:41:26Z`):**
   1. Both `security event=login_failed` lines show `ip=` matching your real public address above (and **not** `1.2.3.4` or a Cloudflare edge IP).
   2. The second line (`patch6_ip_forged`) shows `xff="1.2.3.4, <your IP>, <Cloudflare IP>"` — confirming `<your IP>` sits **second from the right** (`TRUSTED_PROXY_HOPS=2`).

@@ -100,7 +100,7 @@ FROM stored_files;
 | :--- | :--- | :--- |
 | **Step 0** — Env vars & CI | **Verified** | Production headers, hidden `/docs`, CORS, and `FILE_STORAGE=db` all active |
 | **Step 1** — Automated `smoke_test.py` | **PASS** | 47 passed, 0 failed, 1 proxy warning, 1 skipped (`--claim`) |
-| **Step 2** — Client IP in Render Logs | **Triggered (check Render Logs)** | Sent normal (`ip_check_normal`) and forged `X-Forwarded-For: 1.2.3.4` (`ip_check_spoofed`) failed logins from public IP `2401:4900:1c70:b7c5:8c59:5364:9f04:57ba`. Open **Render → Logs** and confirm both `security event=login_failed ip=...` lines show that IP (and **not** `1.2.3.4`). |
+| **Step 2** — Client IP in Render Logs | **Triggered (check Render Logs)** | Sent normal (`ip_check_normal`) and forged `X-Forwarded-For: 1.2.3.4` (`ip_check_spoofed`) failed logins from public IP `<REDACTED_IPV6>`. Open **Render → Logs** and confirm both `security event=login_failed ip=...` lines show that IP (and **not** `1.2.3.4`). |
 | **Step 3** — Startup logs | **Manual (Render Logs)** | Confirm no `Schema upgrade ... failed`, `Index ... could not be created`, or `TRUSTED_PROXY_HOPS is 0` warnings |
 | **Step 4** — Uploads survive redeploy | **Ready to confirm** | Both `8ae08f6d..._homework_v2.pdf` (Assignment 1, `STU1002`) and `4e6250d0..._datesheet_live_test.pdf` (Exam 1) are already uploaded in Neon. Trigger a **Manual Deploy** in Render and download either file afterward to confirm persistence across container restarts, then run the Neon SQL query above. |
 | **Step 5** — Browser DevTools check | **Manual (Browser)** | Open `https://edwise-c2g.pages.dev` with DevTools Console across student/teacher views to confirm 0 CSP violations and tab-close sign-out (`sessionStorage`) |

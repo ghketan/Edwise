@@ -12,6 +12,7 @@ from backend.app.core.config import settings
 from backend.app.core.database import Base, engine
 from backend.app.core.exceptions import EdwiseException
 from backend.app.core.logging import logger, request_id_ctx, setup_logging, user_id_ctx
+from backend.app.core.migrations import migrate_database
 from backend.app.core.rate_limit import RateLimitExceeded, sanitize_forwarded_for
 from backend.app.core.schema_upgrades import ensure_schema_upgrades
 
@@ -31,8 +32,9 @@ async def lifespan(app: FastAPI):
         logger.warning("DEMO_MODE is ON in production: public demo accounts exist. Never use with real student data.")
 
     # Create tables, then add any columns introduced after the table was first created
-    Base.metadata.create_all(bind=engine)
-    ensure_schema_upgrades(engine)
+    if migrate_database(engine) is None:     # migrations not in use (flag off / no baseline): legacy path
+        Base.metadata.create_all(bind=engine)
+        ensure_schema_upgrades(engine)
     logger.info("Database tables initialized.")
 
     yield
