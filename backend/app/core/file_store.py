@@ -12,9 +12,11 @@ saving a file leaves nothing behind.
 """
 import mimetypes
 import os
+import time
 from typing import Optional, Tuple
 from sqlalchemy.orm import Session
 from backend.app.core.config import settings
+from backend.app.core.logging import logger
 from backend.app.models.files import StoredFile
 
 _LOCAL_SUBDIR = {"submission": "assignments", "datesheet": "datesheets"}
@@ -72,17 +74,49 @@ def read_file(db: Session, kind: str, name: str) -> Optional[Tuple[bytes, str]]:
     return None
 
 
+def delete_db_file(db: Session, kind: str, name: str) -> bool:
+    """Delete the database blob inside the caller's active transaction (commits/rolls back atomically)."""
+    if not name:
+        return False
+    row = db.query(StoredFile).filter(StoredFile.kind == kind, StoredFile.name == name).first()
+    if row is not None:
+        db.delete(row)
+        return True
+    return False
+
+
+def delete_local_file(kind: str, name: str, retries: int = 3, delay_seconds: float = 0.05) -> bool:
+    """Delete a local disk file after commit with bounded retries on transient OS errors."""
+    if not name:
+        return False
+    path = _local_path(kind, name)
+    if not path or not os.path.isfile(path):
+        return False
+
+    attempts = max(1, retries)
+    for attempt in range(attempts):
+        try:
+            os.remove(path)
+            return True
+        except FileNotFoundError:
+            return True
+        except OSError as exc:
+            if attempt + 1 < attempts:
+                time.sleep(delay_seconds * (attempt + 1))
+            else:
+                logger.warning(
+                    "Failed to remove superseded local file %s/%s after %d attempts: %s",
+                    kind,
+                    os.path.basename(name),
+                    attempts,
+                    type(exc).__name__,
+                )
+    return False
+
+
 def delete_file(db: Session, kind: str, name: str) -> None:
     """Remove the file wherever it is stored (the database part commits with the caller's transaction)."""
     if not name:
         return
-    row = db.query(StoredFile).filter(StoredFile.kind == kind, StoredFile.name == name).first()
-    if row is not None:
-        db.delete(row)
-    path = _local_path(kind, name)
-    if path:
-        try:
-            if os.path.isfile(path):
-                os.remove(path)
-        except OSError:
-            pass
+    delete_db_file(db, kind, name)
+    delete_local_file(kind, name)

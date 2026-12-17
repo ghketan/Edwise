@@ -1,5 +1,7 @@
 import hashlib
-from datetime import datetime, timezone
+import secrets
+import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
@@ -26,7 +28,7 @@ from backend.app.core.security import (
     verify_password,
 )
 from backend.app.models.institution import Student
-from backend.app.models.user import User, UserRole
+from backend.app.models.user import RefreshSession, User, UserRole
 from backend.app.schemas.auth import StudentRegisterRequest, Token
 from backend.app.services.audit_service import create_audit_entry
 
@@ -123,25 +125,72 @@ def authenticate_user(db: Session, username: str, password: str) -> Optional[Use
     return user
 
 
-def create_user_tokens(db: Session, user: User, auth_time: Optional[int] = None) -> Token:
-    """Generate access + refresh tokens. auth_time = unix time of the original login (kept across refreshes)."""
+def _hash_jti(jti: str) -> str:
+    return hashlib.sha256(jti.encode("utf-8")).hexdigest()
+
+
+def _refresh_expires_at(auth_time: int) -> datetime:
+    now = datetime.now(timezone.utc)
+    exp = now + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
+    hard_stop = datetime.fromtimestamp(int(auth_time), tz=timezone.utc) + timedelta(days=settings.SESSION_MAX_DAYS)
+    return min(exp, hard_stop)
+
+
+def _revoke_user_refresh_sessions(db: Session, user_id: int) -> None:
+    now = datetime.now(timezone.utc)
+    db.query(RefreshSession).filter(
+        RefreshSession.user_id == user_id,
+        RefreshSession.revoked_at.is_(None),
+    ).update({RefreshSession.revoked_at: now}, synchronize_session=False)
+
+
+def create_user_tokens(
+    db: Session,
+    user: User,
+    auth_time: Optional[int] = None,
+    session_id: Optional[str] = None,
+    jti: Optional[str] = None,
+    persist_session: bool = True,
+) -> Token:
+    """
+    Generate access + rotating refresh tokens tracked by a per-login RefreshSession (`sid` + hashed `jti`).
+    `auth_time` is the unix timestamp of the original login and is preserved across refreshes.
+    """
     student_profile = user.student_profile if user.role == UserRole.STUDENT else None
     teacher_profile = user.teacher_profile if user.role == UserRole.TEACHER else None
     student_id = student_profile.id if student_profile else None
     teacher_id = teacher_profile.id if teacher_profile else None
 
-    payload = {
+    issued = int(auth_time if auth_time is not None else datetime.now(timezone.utc).timestamp())
+    sid = session_id or str(uuid.uuid4())
+    refresh_jti = jti or secrets.token_urlsafe(24)
+
+    if persist_session:
+        db.add(
+            RefreshSession(
+                session_id=sid,
+                user_id=user.id,
+                current_jti_hash=_hash_jti(refresh_jti),
+                auth_time=issued,
+                expires_at=_refresh_expires_at(issued),
+            )
+        )
+        db.commit()
+
+    base_payload = {
         "sub": str(user.id),
         "username": user.username,
         "role": user.role.value,
         "student_id": student_id,
         "teacher_id": teacher_id,
         "tv": user.token_version or 0,
-        "auth_time": int(auth_time if auth_time is not None else datetime.now(timezone.utc).timestamp()),
+        "auth_time": issued,
+        "sid": sid,
     }
+    refresh_payload = {**base_payload, "jti": refresh_jti}
     return Token(
-        access_token=create_access_token(payload),
-        refresh_token=create_refresh_token(payload),
+        access_token=create_access_token(base_payload),
+        refresh_token=create_refresh_token(refresh_payload),
         token_type="bearer",
         role=user.role,
         user_id=user.id,
@@ -232,7 +281,10 @@ def register_student_account(
 
 
 def refresh_user_token(db: Session, refresh_token_str: str) -> Token:
-    """Validate a refresh token and issue a new pair (active + verified, version match, session cap)."""
+    """
+    Validate a refresh token, atomically rotate the per-session refresh token (one-time use),
+    and revoke the entire session family if a consumed token is replayed.
+    """
     try:
         payload = decode_token(refresh_token_str)
         if payload.get("type") != "refresh":
@@ -240,6 +292,10 @@ def refresh_user_token(db: Session, refresh_token_str: str) -> Token:
         user_id = int(payload.get("sub"))
         token_version = int(payload.get("tv", 0))
         issued = int(payload.get("auth_time") or payload.get("iat"))
+        sid = payload.get("sid")
+        jti = payload.get("jti")
+        if not sid or not jti:
+            raise ValueError("missing session claims")
     except Exception:
         raise UnauthorizedError("Invalid or expired refresh token")
 
@@ -258,11 +314,63 @@ def refresh_user_token(db: Session, refresh_token_str: str) -> Token:
     if token_version != (user.token_version or 0):
         raise UnauthorizedError("Session expired. Please sign in again.")
 
-    age_days = (datetime.now(timezone.utc).timestamp() - issued) / 86400
+    now = datetime.now(timezone.utc)
+    age_days = (now.timestamp() - issued) / 86400
     if age_days > settings.SESSION_MAX_DAYS:
         raise UnauthorizedError("Session expired. Please sign in again.")
 
-    return create_user_tokens(db, user, auth_time=issued)
+    session_row = (
+        db.query(RefreshSession)
+        .filter(
+            RefreshSession.session_id == sid,
+            RefreshSession.user_id == user.id,
+        )
+        .first()
+    )
+    if not session_row or session_row.revoked_at is not None:
+        raise UnauthorizedError("Session expired. Please sign in again.")
+
+    old_jti_hash = _hash_jti(jti)
+    new_jti = secrets.token_urlsafe(24)
+    new_jti_hash = _hash_jti(new_jti)
+    new_expires_at = _refresh_expires_at(issued)
+
+    updated = (
+        db.query(RefreshSession)
+        .filter(
+            RefreshSession.session_id == sid,
+            RefreshSession.user_id == user.id,
+            RefreshSession.current_jti_hash == old_jti_hash,
+            RefreshSession.revoked_at.is_(None),
+        )
+        .update(
+            {
+                RefreshSession.current_jti_hash: new_jti_hash,
+                RefreshSession.version: RefreshSession.version + 1,
+                RefreshSession.expires_at: new_expires_at,
+            },
+            synchronize_session=False,
+        )
+    )
+    if updated != 1:
+        # Refresh token reuse or concurrent replay detected: revoke the whole session family.
+        db.query(RefreshSession).filter(
+            RefreshSession.session_id == sid,
+            RefreshSession.user_id == user.id,
+            RefreshSession.revoked_at.is_(None),
+        ).update({RefreshSession.revoked_at: now}, synchronize_session=False)
+        db.commit()
+        raise UnauthorizedError("Session expired. Please sign in again.")
+
+    db.commit()
+    return create_user_tokens(
+        db,
+        user,
+        auth_time=issued,
+        session_id=sid,
+        jti=new_jti,
+        persist_session=False,
+    )
 
 
 def change_password(
@@ -287,6 +395,7 @@ def change_password(
     user.hashed_password = get_password_hash(new_password)
     user.must_change_password = False
     user.token_version = (user.token_version or 0) + 1
+    _revoke_user_refresh_sessions(db, user.id)
     create_audit_entry(
         db=db,
         user_id=user.id,
@@ -306,6 +415,7 @@ def logout_user(db: Session, user: User, client_ip: Optional[str] = None) -> Non
     if is_protected_demo_username(user.username):
         return
     user.token_version = (user.token_version or 0) + 1
+    _revoke_user_refresh_sessions(db, user.id)
     create_audit_entry(
         db=db,
         user_id=user.id,

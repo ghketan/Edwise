@@ -13,7 +13,7 @@ from backend.app.api.deps import (
     get_teacher_subject_ids,
     require_teacher_or_admin,
 )
-from backend.app.core.config import settings
+from backend.app.core.config import school_today, settings
 from backend.app.core.exceptions import NotFoundError, ValidationError
 from backend.app.models.institution import ClassSubjectTeacher
 from backend.app.models.user import User, UserRole
@@ -31,8 +31,6 @@ from backend.app.services.academics_service import (
 
 router = APIRouter(prefix="/attendance", tags=["Attendance"])
 
-MAX_FUTURE_ATTENDANCE_DAYS = 1
-
 
 @router.put("", response_model=AttendanceSaveResponse)
 def api_save_attendance(
@@ -46,12 +44,12 @@ def api_save_attendance(
     """
     if not attendance_in.entries:
         raise ValidationError("At least one attendance entry is required")
-    today_utc = datetime.now(timezone.utc).date()
-    if attendance_in.date > (today_utc + timedelta(days=MAX_FUTURE_ATTENDANCE_DAYS)):
+    today_school = school_today()
+    if attendance_in.date > today_school:
         raise ValidationError("Attendance cannot be recorded for a future date")
     if (
         current_user.role == UserRole.TEACHER
-        and attendance_in.date < today_utc - timedelta(days=settings.ATTENDANCE_EDIT_WINDOW_DAYS)
+        and attendance_in.date < today_school - timedelta(days=settings.ATTENDANCE_EDIT_WINDOW_DAYS)
     ):
         raise ValidationError(
             f"Teachers can record or correct attendance up to {settings.ATTENDANCE_EDIT_WINDOW_DAYS} days back. "

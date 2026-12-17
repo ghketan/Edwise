@@ -6,12 +6,16 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 
-# Ensure backend is on sys.path
+# Ensure backend is on sys.path and default to an in-memory DB before app import
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
+os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 
+from backend.app.core.config import settings
 from backend.app.core.database import Base, get_db
+from backend.app.core.rate_limit import reset_all_limiters
 from backend.app.core.security import create_access_token, get_password_hash
 from backend.app.main import app
+from backend.app.services import ml_service
 from backend.app.models.academics import AttendanceRecord, Exam, Mark
 from backend.app.models.institution import (
     AcademicSession,
@@ -39,6 +43,29 @@ def set_sqlite_pragma(dbapi_connection, connection_record):
 
 
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_engine)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def isolate_ml_artifacts(tmp_path_factory):
+    """Redirect ML artifact training/loading to a temporary directory during tests."""
+    original_dir = settings.MODEL_ARTIFACTS_DIR
+    temp_dir = str(tmp_path_factory.mktemp("ml_artifacts"))
+    settings.MODEL_ARTIFACTS_DIR = temp_dir
+    ml_service._ARTIFACT_CACHE.clear()
+    ml_service._cached_simulator_models.cache_clear()
+    try:
+        yield temp_dir
+    finally:
+        settings.MODEL_ARTIFACTS_DIR = original_dir
+        ml_service._ARTIFACT_CACHE.clear()
+        ml_service._cached_simulator_models.cache_clear()
+
+
+@pytest.fixture(autouse=True)
+def reset_rate_limiters():
+    reset_all_limiters()
+    yield
+    reset_all_limiters()
 
 
 @pytest.fixture(scope="session", autouse=True)

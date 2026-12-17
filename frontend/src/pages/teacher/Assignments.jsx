@@ -41,6 +41,12 @@ export default function TeacherAssignments() {
 
   // 1. Load classes & scopes
   useEffect(() => {
+    if (!sessionId) {
+      setClasses([]);
+      setScopes([]);
+      setSelectedClassId('');
+      return;
+    }
     let cancelled = false;
     if (isAdmin) {
       institutionApi
@@ -136,12 +142,18 @@ export default function TeacherAssignments() {
 
   // 3. Load assignments for selected class and subject
   useEffect(() => {
-    if (!selectedClassId) return;
+    if (!selectedClassId || !sessionId) {
+      setAssignments([]);
+      setSelectedAssignment(null);
+      setSubmissions([]);
+      setLoading(false);
+      return;
+    }
     let cancelled = false;
     setLoading(true);
 
     const params = {
-      session_id: sessionId || 1,
+      session_id: sessionId,
       class_id: parseInt(selectedClassId, 10),
     };
     if (selectedSubjectId) {
@@ -188,6 +200,10 @@ export default function TeacherAssignments() {
 
   const handleCreateAssignment = async (e) => {
     e.preventDefault();
+    if (!sessionId) {
+      setMsg({ text: 'Select an active academic session before creating an assignment.', type: 'error' });
+      return;
+    }
     if (!selectedClassId || !selectedSubjectId) {
       setMsg({ text: 'Please select both a class and a subject before creating an assignment.', type: 'error' });
       return;
@@ -195,7 +211,7 @@ export default function TeacherAssignments() {
 
     try {
       const created = await academicsApi.createAssignment({
-        session_id: sessionId || 1,
+        session_id: sessionId,
         class_id: parseInt(selectedClassId, 10),
         subject_id: parseInt(selectedSubjectId, 10),
         title: newAssign.title.trim(),
@@ -265,12 +281,20 @@ export default function TeacherAssignments() {
 
         <button
           onClick={() => setShowCreate(!showCreate)}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition"
+          disabled={!sessionId}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition disabled:opacity-50"
         >
           <Plus className="w-3.5 h-3.5" />
           {showCreate ? 'Cancel' : 'New Assignment'}
         </button>
       </div>
+
+      {!sessionId && (
+        <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>No active academic session selected. Assignment actions are disabled until a session is resolved.</span>
+        </div>
+      )}
 
       {msg.text && (
         <div

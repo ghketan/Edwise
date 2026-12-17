@@ -2,8 +2,8 @@ import api from './client';
 
 export const institutionApi = {
   // Sessions
-  getSessions: async () => {
-    const res = await api.get('/institution/sessions');
+  getSessions: async (config = {}) => {
+    const res = await api.get('/institution/sessions', config);
     return res.data;
   },
   getActiveSession: async () => {
@@ -90,15 +90,15 @@ export const institutionApi = {
   },
 
   // Students & Rosters
-  getStudents: async (classId, sectionId) => {
+  getStudents: async (classId, sectionId, config = {}) => {
     const params = {};
     if (classId) params.class_id = classId;
     if (sectionId) params.section_id = sectionId;
-    const res = await api.get('/institution/students', { params });
+    const res = await api.get('/institution/students', { ...config, params });
     return res.data;
   },
-  getStudentById: async (studentId) => {
-    const res = await api.get(`/students/${studentId}`);
+  getStudentById: async (studentId, config = {}) => {
+    const res = await api.get(`/students/${studentId}`, config);
     return res.data;
   },
   reissueClaimCodes: async (payload) => {

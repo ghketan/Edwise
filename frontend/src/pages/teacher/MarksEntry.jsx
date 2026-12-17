@@ -56,6 +56,12 @@ export default function MarksEntry() {
 
   // 1. Load teacher classes & scopes
   useEffect(() => {
+    if (!sessionId) {
+      setClasses([]);
+      setScopes([]);
+      setSelectedClassId('');
+      return;
+    }
     let cancelled = false;
     if (isAdmin) {
       institutionApi
@@ -152,7 +158,7 @@ export default function MarksEntry() {
 
   // 3. Load exams for selected class and subject
   useEffect(() => {
-    if (!selectedClassId || !selectedSubjectId) {
+    if (!sessionId || !selectedClassId || !selectedSubjectId) {
       setExams([]);
       setSelectedExamId('');
       return;
@@ -280,6 +286,10 @@ export default function MarksEntry() {
 
   const handleCreateExamSubmit = async (e) => {
     e.preventDefault();
+    if (!sessionId) {
+      setMsg({ text: 'Select an active academic session before creating an exam.', type: 'error' });
+      return;
+    }
     if (!selectedClassId || !selectedSubjectId) {
       setMsg({ text: 'Please select both a class and a subject before creating an exam.', type: 'error' });
       return;
@@ -287,7 +297,7 @@ export default function MarksEntry() {
 
     try {
       const created = await academicsApi.createExam({
-        session_id: sessionId || 1,
+        session_id: sessionId,
         class_id: parseInt(selectedClassId, 10),
         subject_id: parseInt(selectedSubjectId, 10),
         name: newExam.name.trim(),
@@ -514,7 +524,8 @@ export default function MarksEntry() {
           <button
             type="button"
             onClick={() => setShowCreateExam(!showCreateExam)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition"
+            disabled={!sessionId}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition disabled:opacity-50"
           >
             <Plus className="w-3.5 h-3.5" />
             {showCreateExam ? 'Cancel Exam' : 'New Exam'}
@@ -522,7 +533,7 @@ export default function MarksEntry() {
           <button
             type="button"
             onClick={handleInitiateSave}
-            disabled={saving || !activeExam || students.length === 0}
+            disabled={saving || !sessionId || !activeExam || students.length === 0}
             className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition disabled:opacity-50"
           >
             <Save className="w-4 h-4" />
@@ -530,6 +541,13 @@ export default function MarksEntry() {
           </button>
         </div>
       </div>
+
+      {!sessionId && (
+        <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>No active academic session selected. Exam creation, marks entry, and CSV imports are disabled until a session is resolved.</span>
+        </div>
+      )}
 
       {msg.text && (
         <div

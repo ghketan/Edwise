@@ -16,7 +16,7 @@ from backend.app.api.deps import (
 from backend.app.core.config import settings
 from backend.app.core.rate_limit import UPLOADS_PER_USER
 from backend.app.core.exceptions import ForbiddenError, NotFoundError, ValidationError
-from backend.app.core.file_store import delete_file, display_name, read_file, save_file
+from backend.app.core.file_store import display_name, read_file
 from backend.app.core.uploads import content_matches_extension, make_stored_name, read_limited
 from backend.app.models.academics import Assignment, Submission
 from backend.app.models.institution import ClassSubjectTeacher, Enrollment, Student
@@ -246,36 +246,18 @@ def api_submit_assignment_file(
     filename = make_stored_name(raw_name)
     new_url = f"{INTERNAL_FILE_PREFIX}{filename}"
 
-    # A resubmission replaces the previous upload; remember it so the old file is not left behind.
-    previous = db.query(Submission).filter(
-        Submission.assignment_id == assignment_id, Submission.student_id == student.id
-    ).first()
-    previous_name = None
-    if previous and previous.attachment_url and previous.attachment_url.startswith(INTERNAL_FILE_PREFIX):
-        previous_name = previous.attachment_url[len(INTERNAL_FILE_PREFIX):]
-
-    save_file(db, "submission", filename, file_bytes)
-
     submission_in = SubmissionCreate(assignment_id=assignment_id, content=content or None)
     submission_in.attachment_url = new_url  # server-generated, bypasses client validation
 
-    try:
-        result = submit_assignment(
-            db=db,
-            submission_in=submission_in,
-            student_id=student.id,
-            user_id=current_user.id
-        )
-    except Exception:
-        db.rollback()  # the stored copy (database mode) is discarded with the failed request
-        if settings.FILE_STORAGE != "db":
-            delete_file(db, "submission", filename)
-        raise
-
-    if previous_name and previous_name != filename:
-        delete_file(db, "submission", previous_name)
-        db.commit()
-    return result
+    # submit_assignment validates state first, persists the new file and deletes any
+    # superseded DB blob atomically in one transaction, and cleans up superseded local files after commit.
+    return submit_assignment(
+        db=db,
+        submission_in=submission_in,
+        student_id=student.id,
+        user_id=current_user.id,
+        uploaded_file=(filename, file_bytes),
+    )
 
 
 @router.get("/files/{filename}")

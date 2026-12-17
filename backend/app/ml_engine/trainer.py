@@ -1,5 +1,7 @@
+import hashlib
 import json
 import os
+from typing import Optional
 import joblib
 import numpy as np
 import pandas as pd
@@ -12,7 +14,7 @@ from backend.app.core.config import settings
 from backend.app.ml_engine.synthetic_generator import generate_synthetic_academic_dataset
 
 
-def train_and_save_artifacts() -> dict:
+def train_and_save_artifacts(output_dir: Optional[str] = None) -> dict:
     """
     Trains regression, classification, and exploratory clustering models
     strictly following Playbook D-007, D-015, and R-016:
@@ -21,7 +23,8 @@ def train_and_save_artifacts() -> dict:
     - Evaluates using K-Fold cross validation.
     - Saves joblib artifacts and metadata.
     """
-    os.makedirs(settings.MODEL_ARTIFACTS_DIR, exist_ok=True)
+    target_dir = output_dir or settings.MODEL_TRAINING_OUTPUT_DIR or settings.MODEL_ARTIFACTS_DIR
+    os.makedirs(target_dir, exist_ok=True)
     df = generate_synthetic_academic_dataset(n_students=400, random_seed=42)
 
     features = ["prior_exam_avg", "attendance_rate", "assignment_rate"]
@@ -67,7 +70,7 @@ def train_and_save_artifacts() -> dict:
     residuals = y_reg - final_reg.predict(X)
     residual_std = float(round(np.std(residuals), 2))
 
-    reg_artifact_path = os.path.join(settings.MODEL_ARTIFACTS_DIR, "regression_v1.joblib")
+    reg_artifact_path = os.path.join(target_dir, "regression_v1.joblib")
     joblib.dump({"model": final_reg, "residual_std": residual_std, "features": features}, reg_artifact_path, compress=3)
 
     # 1b. Random Forest Regressor (Optimized parameters to prevent memory bloat)
@@ -88,7 +91,7 @@ def train_and_save_artifacts() -> dict:
     final_rf.fit(X, y_reg)
     rf_residuals = y_reg - final_rf.predict(X)
     rf_residual_std = float(round(np.std(rf_residuals), 2))
-    rf_artifact_path = os.path.join(settings.MODEL_ARTIFACTS_DIR, "random_forest_v1.joblib")
+    rf_artifact_path = os.path.join(target_dir, "random_forest_v1.joblib")
     joblib.dump({"model": final_rf, "residual_std": rf_residual_std, "features": features}, rf_artifact_path, compress=3)
 
     # 1c. HistGradientBoosting Regressor (Lightweight histogram gradient boosting, eliminates XGBoost C++ heap overhead)
@@ -109,7 +112,7 @@ def train_and_save_artifacts() -> dict:
     final_xgb.fit(X, y_reg)
     xgb_residuals = y_reg - final_xgb.predict(X)
     xgb_residual_std = float(round(np.std(xgb_residuals), 2))
-    xgb_artifact_path = os.path.join(settings.MODEL_ARTIFACTS_DIR, "xgboost_v1.joblib")
+    xgb_artifact_path = os.path.join(target_dir, "xgboost_v1.joblib")
     joblib.dump({"model": final_xgb, "residual_std": xgb_residual_std, "features": features}, xgb_artifact_path, compress=3)
 
     # 2. Classification (At-Risk)
@@ -139,7 +142,7 @@ def train_and_save_artifacts() -> dict:
     # Fit final classifier
     final_clf = LogisticRegression(class_weight="balanced", random_state=42)
     final_clf.fit(X, y_clf)
-    clf_artifact_path = os.path.join(settings.MODEL_ARTIFACTS_DIR, "classifier_v1.joblib")
+    clf_artifact_path = os.path.join(target_dir, "classifier_v1.joblib")
     joblib.dump({"model": final_clf, "features": features}, clf_artifact_path, compress=3)
 
     # 3. K-Means Clustering (Exploratory R-011)
@@ -172,7 +175,7 @@ def train_and_save_artifacts() -> dict:
             "description": cluster_descriptions[c_id]
         })
 
-    kmeans_artifact_path = os.path.join(settings.MODEL_ARTIFACTS_DIR, "kmeans_v1.joblib")
+    kmeans_artifact_path = os.path.join(target_dir, "kmeans_v1.joblib")
     joblib.dump({"model": kmeans, "cluster_centers": cluster_centers, "features": features}, kmeans_artifact_path, compress=3)
 
     metadata = {
@@ -266,7 +269,22 @@ def train_and_save_artifacts() -> dict:
         }
     }
 
-    meta_path = os.path.join(settings.MODEL_ARTIFACTS_DIR, "metadata.json")
+    checksums = {}
+    for entry in metadata.values():
+        path = entry["artifact_path"]
+        h = hashlib.sha256()
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(65536), b""):
+                h.update(chunk)
+        digest = h.hexdigest()
+        entry["artifact_sha256"] = digest
+        checksums[os.path.basename(path)] = digest
+
+    checksums_path = os.path.join(target_dir, "checksums.json")
+    with open(checksums_path, "w") as f:
+        json.dump(checksums, f, indent=2, sort_keys=True)
+
+    meta_path = os.path.join(target_dir, "metadata.json")
     with open(meta_path, "w") as f:
         json.dump(metadata, f, indent=2)
 

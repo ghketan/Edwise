@@ -1,5 +1,5 @@
 import pytest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from backend.app.models.academics import Assignment
 from backend.tests.conftest import make_token
 
@@ -72,13 +72,13 @@ def test_assignment_attachment_submission(client, db, test_data):
         teacher_id=test_data["teacher_1"].id,
         title="Calculus Lab with GitHub Repo",
         max_points=100.0,
-        due_date=datetime(2026, 12, 1, 23, 59, tzinfo=timezone.utc)
+        due_date=datetime.now(timezone.utc) + timedelta(days=7)
     )
     db.add(asg)
     db.commit()
     db.refresh(asg)
 
-    # Student submits with attachment URL
+    # Student submits with attachment URL before deadline -> submitted
     submit_resp = client.post(
         f"/api/v1/assignments/{asg.id}/submit",
         json={
@@ -92,6 +92,32 @@ def test_assignment_attachment_submission(client, db, test_data):
     sub_data = submit_resp.json()
     assert sub_data["attachment_url"] == "https://github.com/institution/calculus-lab"
     assert sub_data["status"] == "submitted"
+
+    # Past-due assignment -> late
+    late_asg = Assignment(
+        session_id=test_data["session"].id,
+        class_id=test_data["class_1"].id,
+        subject_id=test_data["subj_math"].id,
+        teacher_id=test_data["teacher_1"].id,
+        title="Past Due Calculus Lab",
+        max_points=100.0,
+        due_date=datetime.now(timezone.utc) - timedelta(days=1)
+    )
+    db.add(late_asg)
+    db.commit()
+    db.refresh(late_asg)
+
+    late_resp = client.post(
+        f"/api/v1/assignments/{late_asg.id}/submit",
+        json={
+            "assignment_id": late_asg.id,
+            "content": "Late submission.",
+            "attachment_url": "https://github.com/institution/calculus-lab-late"
+        },
+        headers=student_headers
+    )
+    assert late_resp.status_code == 200
+    assert late_resp.json()["status"] == "late"
 
 
 def test_class_subjects_management_and_scoping(client, db, test_data):
@@ -221,7 +247,7 @@ def test_student_assignment_file_upload_and_serving(client, db, test_data):
         teacher_id=test_data["teacher_1"].id,
         title="Handwritten Calculus Homework",
         max_points=50.0,
-        due_date=datetime(2026, 12, 10, 23, 59, tzinfo=timezone.utc)
+        due_date=datetime.now(timezone.utc) + timedelta(days=7)
     )
     db.add(asg)
     db.commit()

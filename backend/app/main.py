@@ -13,7 +13,11 @@ from backend.app.core.database import Base, engine
 from backend.app.core.exceptions import EdwiseException
 from backend.app.core.logging import logger, request_id_ctx, setup_logging, user_id_ctx
 from backend.app.core.migrations import migrate_database
-from backend.app.core.rate_limit import RateLimitExceeded, sanitize_forwarded_for
+from backend.app.core.rate_limit import (
+    RateLimitExceeded,
+    configure_rate_limit_store,
+    sanitize_forwarded_for,
+)
 from backend.app.core.schema_upgrades import ensure_schema_upgrades
 
 
@@ -36,6 +40,14 @@ async def lifespan(app: FastAPI):
         Base.metadata.create_all(bind=engine)
         ensure_schema_upgrades(engine)
     logger.info("Database tables initialized.")
+
+    if settings.RATE_LIMIT_BACKEND != "memory" or settings.RATE_LIMIT_STORAGE_URL:
+        configure_rate_limit_store(
+            backend=settings.RATE_LIMIT_BACKEND,
+            storage_url=settings.RATE_LIMIT_STORAGE_URL,
+            engine=engine,
+        )
+        logger.info("Configured shared rate-limit backend: %s", settings.RATE_LIMIT_BACKEND)
 
     yield
 

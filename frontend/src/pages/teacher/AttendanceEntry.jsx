@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { institutionApi } from '../../api/institution';
 import { academicsApi } from '../../api/academics';
@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 
 export default function AttendanceEntry() {
-  const { teacherProfile, teacherId, activeSession, isAdmin } = useAuth();
+  const { teacherProfile, teacherId, activeSession, sessionStatus, isAdmin } = useAuth();
   const [scopes, setScopes] = useState([]);
   const [classes, setClasses] = useState([]);
   const [selectedClassId, setSelectedClassId] = useState('');
@@ -28,20 +28,36 @@ export default function AttendanceEntry() {
   const [notes, setNotes] = useState({});
 
   const [loading, setLoading] = useState(false);
+  const [loadedSelectionKey, setLoadedSelectionKey] = useState(null);
   const [saving, setSaving] = useState(false);
   const [editReason, setEditReason] = useState('');
   const [saveStatus, setSaveStatus] = useState(null); // { time, count, unsaved }
   const [error, setError] = useState('');
 
   const currentTeacherId = teacherId || teacherProfile?.id;
+  const sessionId = activeSession?.id ?? null;
+  const selectionKey =
+    sessionId && selectedClassId
+      ? `${sessionId}|${selectedClassId}|${selectedSubjectId}|${date}`
+      : null;
+  const latestLoadIdRef = useRef(0);
+  const latestSelectionKeyRef = useRef(selectionKey);
+  latestSelectionKeyRef.current = selectionKey;
 
   // Load teacher scopes and classes
   useEffect(() => {
-    const sessionId = activeSession?.id;
+    if (!sessionId) {
+      setScopes([]);
+      setClasses([]);
+      setSelectedClassId('');
+      return;
+    }
+    let cancelled = false;
     if (isAdmin) {
       institutionApi
         .getClasses(sessionId)
         .then((clsList) => {
+          if (cancelled) return;
           if (Array.isArray(clsList)) {
             setClasses(clsList);
             if (clsList.length > 0 && !selectedClassId) {
@@ -49,11 +65,14 @@ export default function AttendanceEntry() {
             }
           }
         })
-        .catch((err) => console.error('Admin classes load error:', err));
+        .catch((err) => {
+          if (!cancelled) console.error('Admin classes load error:', err);
+        });
     } else if (currentTeacherId) {
       institutionApi
         .getTeacherAssignments(currentTeacherId, sessionId)
         .then((asgs) => {
+          if (cancelled) return;
           if (Array.isArray(asgs)) {
             setScopes(asgs);
             // Unique classes from scopes
@@ -75,10 +94,13 @@ export default function AttendanceEntry() {
           }
         })
         .catch((err) => {
-          console.error('Failed to load teacher assignments:', err);
+          if (!cancelled) console.error('Failed to load teacher assignments:', err);
         });
     }
-  }, [currentTeacherId, activeSession, isAdmin]);
+    return () => {
+      cancelled = true;
+    };
+  }, [currentTeacherId, sessionId, isAdmin]);
 
   // When class changes, fetch subjects configured for this class
   useEffect(() => {
@@ -97,10 +119,24 @@ export default function AttendanceEntry() {
       });
   }, [selectedClassId, scopes]);
 
-  // When class, subject, or date changes, load students and existing attendance records
+  // When class, subject, date, or session changes, cancel prior loads and load only the active selection
   useEffect(() => {
-    if (!selectedClassId) return;
+    const loadId = ++latestLoadIdRef.current;
 
+    if (!selectionKey || !sessionId || !selectedClassId) {
+      setLoadedSelectionKey(null);
+      setStudents([]);
+      setEntries({});
+      setNotes({});
+      setSaveStatus(null);
+      setLoading(false);
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    const requestSelectionKey = selectionKey;
+
+    setLoadedSelectionKey(null);
     setLoading(true);
     setError('');
     setEntries({});
@@ -109,7 +145,7 @@ export default function AttendanceEntry() {
 
     const isFullDay = selectedSubjectId === 'all';
     const params = {
-      session_id: activeSession?.id || 1,
+      session_id: sessionId,
       class_id: parseInt(selectedClassId, 10),
       date: date,
     };
@@ -117,11 +153,26 @@ export default function AttendanceEntry() {
       params.subject_id = parseInt(selectedSubjectId, 10);
     }
 
+    const isCurrentLoad = () =>
+      !controller.signal.aborted &&
+      latestLoadIdRef.current === loadId &&
+      latestSelectionKeyRef.current === requestSelectionKey;
+
+    const isAbortError = (err) =>
+      controller.signal.aborted ||
+      err?.name === 'AbortError' ||
+      err?.name === 'CanceledError' ||
+      err?.code === 'ERR_CANCELED';
+
     Promise.all([
-      institutionApi.getStudents(selectedClassId),
-      academicsApi.getAttendance(params).catch(() => []),
+      institutionApi.getStudents(selectedClassId, undefined, { signal: controller.signal }),
+      academicsApi.getAttendance(params, { signal: controller.signal }).catch((err) => {
+        if (isAbortError(err)) throw err;
+        return [];
+      }),
     ])
       .then(([stuList, attList]) => {
+        if (!isCurrentLoad()) return;
         setStudents(stuList || []);
         const map = {};
         const noteMap = {};
@@ -147,19 +198,31 @@ export default function AttendanceEntry() {
           count: attList?.length || 0,
           unsaved: false,
         });
+        setLoadedSelectionKey(requestSelectionKey);
+        setLoading(false);
       })
       .catch((err) => {
+        if (!isCurrentLoad() || isAbortError(err)) return;
+        setLoadedSelectionKey(null);
         setError(extractApiError(err, 'Failed to load class attendance.'));
-      })
-      .finally(() => setLoading(false));
-  }, [selectedClassId, selectedSubjectId, date, activeSession]);
+        setLoading(false);
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [selectionKey, sessionId, selectedClassId, selectedSubjectId, date]);
+
+  const isSelectionLoaded = Boolean(selectionKey && loadedSelectionKey === selectionKey && !loading);
 
   const handleStatusChange = (studentId, status) => {
+    if (!isSelectionLoaded) return;
     setEntries((prev) => ({ ...prev, [studentId]: status }));
     setSaveStatus((prev) => ({ ...prev, unsaved: true }));
   };
 
   const handleMarkAll = (status) => {
+    if (!isSelectionLoaded) return;
     const updated = {};
     students.forEach((s) => {
       updated[s.id] = status;
@@ -169,8 +232,9 @@ export default function AttendanceEntry() {
   };
 
   const handleSave = async () => {
-    if (!selectedClassId) return;
+    if (!selectedClassId || !sessionId || !isSelectionLoaded) return;
 
+    const saveSelectionKey = selectionKey;
     setSaving(true);
     setError('');
 
@@ -194,7 +258,7 @@ export default function AttendanceEntry() {
       const targetSubId = isFullDay ? null : parseInt(selectedSubjectId, 10);
 
       const res = await academicsApi.saveAttendance({
-        session_id: activeSession?.id || 1,
+        session_id: sessionId,
         class_id: parseInt(selectedClassId, 10),
         subject_id: targetSubId,
         is_full_day: isFullDay,
@@ -204,13 +268,17 @@ export default function AttendanceEntry() {
         reason: editReason.trim() || undefined,
       });
 
-      setSaveStatus({
-        time: `Saved just now (${res.saved_count || entryList.length} records)`,
-        count: res.saved_count || entryList.length,
-        unsaved: false,
-      });
+      if (latestSelectionKeyRef.current === saveSelectionKey) {
+        setSaveStatus({
+          time: `Saved just now (${res.saved_count || entryList.length} records)`,
+          count: res.saved_count || entryList.length,
+          unsaved: false,
+        });
+      }
     } catch (err) {
-      setError(extractApiError(err, 'Failed to save attendance.'));
+      if (latestSelectionKeyRef.current === saveSelectionKey) {
+        setError(extractApiError(err, 'Failed to save attendance.'));
+      }
     } finally {
       setSaving(false);
     }
@@ -242,7 +310,7 @@ export default function AttendanceEntry() {
           )}
           <button
             onClick={handleSave}
-            disabled={saving || students.length === 0}
+            disabled={saving || !isSelectionLoaded || students.length === 0}
             className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition disabled:opacity-50"
           >
             <Save className="w-4 h-4" />
@@ -250,6 +318,17 @@ export default function AttendanceEntry() {
           </button>
         </div>
       </div>
+
+      {!sessionId && (
+        <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-xs text-amber-800 flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+          <span>
+            {sessionStatus === 'error'
+              ? 'Academic sessions could not be loaded. Attendance actions are disabled until a session is resolved.'
+              : 'No active academic session is selected. Select an academic session in the top bar or ask an administrator to activate one.'}
+          </span>
+        </div>
+      )}
 
       {error && (
         <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center gap-2">
@@ -332,7 +411,7 @@ export default function AttendanceEntry() {
           <button
             type="button"
             onClick={() => handleMarkAll('present')}
-            disabled={students.length === 0}
+            disabled={!isSelectionLoaded || students.length === 0}
             className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition disabled:opacity-50"
           >
             <UserCheck className="w-3.5 h-3.5" /> All Present
@@ -340,7 +419,7 @@ export default function AttendanceEntry() {
           <button
             type="button"
             onClick={() => handleMarkAll('absent')}
-            disabled={students.length === 0}
+            disabled={!isSelectionLoaded || students.length === 0}
             className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg border border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100 transition disabled:opacity-50"
           >
             <UserX className="w-3.5 h-3.5" /> All Absent

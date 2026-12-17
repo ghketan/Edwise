@@ -1,3 +1,6 @@
+import hashlib
+import hmac
+import json
 import os
 from functools import lru_cache
 from datetime import date, datetime, timezone
@@ -8,6 +11,7 @@ import pandas as pd
 from sqlalchemy.orm import Session
 from backend.app.core.config import settings
 from backend.app.core.exceptions import NotFoundError, ServiceUnavailableError, ValidationError
+from backend.app.core.logging import logger
 from backend.app.models.academics import Assignment, AttendanceRecord, Exam, Mark, Submission
 from backend.app.models.institution import Enrollment, Student
 from backend.app.models.ml import ModelRegistry, Prediction
@@ -24,19 +28,81 @@ from backend.app.schemas.ml import (
 from backend.app.services.analytics_service import get_attendance_analytics
 from backend.app.services.audit_service import create_audit_entry
 
-_ARTIFACT_CACHE: Dict[str, Tuple[float, Any]] = {}
+_ARTIFACT_CACHE: Dict[str, Tuple[float, str, Any]] = {}
 
 
-def _load_artifact_cached(path: str) -> Optional[Any]:
-    if not path or not os.path.exists(path):
+def _sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _load_approved_checksums(base_dir: str) -> Optional[Dict[str, str]]:
+    manifest_path = os.path.realpath(os.path.join(base_dir, "checksums.json"))
+    try:
+        if os.path.commonpath([base_dir, manifest_path]) != base_dir or not os.path.isfile(manifest_path):
+            return None
+        with open(manifest_path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        if not isinstance(data, dict):
+            return None
+        return {str(k): str(v).lower() for k, v in data.items() if isinstance(k, str) and isinstance(v, str)}
+    except Exception as exc:
+        logger.error("Failed to read ML artifact checksum manifest: %s", type(exc).__name__)
+        return {}
+
+
+def _verify_artifact_integrity(abs_path: str) -> Optional[str]:
+    """
+    Validate that `abs_path` is a regular `.joblib` file strictly inside MODEL_ARTIFACTS_DIR
+    and matches the approved SHA-256 digest in `checksums.json`.
+    Returns the verified SHA-256 digest, or None if verification fails.
+    """
+    base = os.path.realpath(settings.MODEL_ARTIFACTS_DIR)
+    resolved = os.path.realpath(abs_path)
+    try:
+        if os.path.commonpath([base, resolved]) != base:
+            logger.error("Refusing to load ML artifact outside MODEL_ARTIFACTS_DIR")
+            return None
+    except ValueError:
         return None
-    abs_path = os.path.abspath(path)
-    mtime = os.path.getmtime(abs_path)
-    cached = _ARTIFACT_CACHE.get(abs_path)
-    if cached and cached[0] == mtime:
-        return cached[1]
-    artifact = joblib.load(abs_path)
-    _ARTIFACT_CACHE[abs_path] = (mtime, artifact)
+    if not resolved.endswith(".joblib") or not os.path.isfile(resolved):
+        return None
+
+    checksums = _load_approved_checksums(base)
+    digest = _sha256_file(resolved)
+    filename = os.path.basename(resolved)
+
+    if checksums is None:
+        if settings.is_production:
+            logger.error("Refusing to load ML artifact %s in production without checksums.json", filename)
+            return None
+        return digest
+
+    expected = checksums.get(filename)
+    if not expected or not hmac.compare_digest(digest.lower(), expected.lower()):
+        logger.error("ML artifact integrity check failed for %s", filename)
+        return None
+    return digest
+
+
+def _load_artifact_cached(path: Optional[str]) -> Optional[Any]:
+    if not path:
+        return None
+    resolved = resolve_artifact_path(path)
+    if not resolved:
+        return None
+    digest = _verify_artifact_integrity(resolved)
+    if digest is None:
+        return None
+    mtime = os.path.getmtime(resolved)
+    cached = _ARTIFACT_CACHE.get(resolved)
+    if cached and cached[0] == mtime and hmac.compare_digest(cached[1], digest):
+        return cached[2]
+    artifact = joblib.load(resolved)
+    _ARTIFACT_CACHE[resolved] = (mtime, digest, artifact)
     return artifact
 
 
@@ -47,17 +113,35 @@ def get_active_model(db: Session, task: str) -> Optional[ModelRegistry]:
     ).order_by(ModelRegistry.trained_at.desc()).first()
 
 
-def resolve_artifact_path(stored_path: str) -> str:
+def resolve_artifact_path(stored_path: str) -> Optional[str]:
     """
     Resolve an artifact path robustly across Windows and Docker Linux environments (H-08).
-    Model files are loaded with joblib (pickle), so only files inside MODEL_ARTIFACTS_DIR are ever used:
-    a registry row pointing anywhere else is mapped to the same file name inside that folder.
+    Model files are loaded with joblib (pickle), so ONLY regular `.joblib` files whose final
+    resolved realpath sits strictly inside MODEL_ARTIFACTS_DIR are ever accepted.
     """
+    if not stored_path:
+        return None
     base = os.path.realpath(settings.MODEL_ARTIFACTS_DIR)
-    candidate = os.path.realpath(stored_path)
-    if candidate.startswith(base + os.sep) and os.path.exists(candidate):
-        return candidate
-    return os.path.join(base, os.path.basename(stored_path))
+
+    def _validated(path_str: str) -> Optional[str]:
+        final = os.path.realpath(path_str)
+        try:
+            if os.path.commonpath([base, final]) != base:
+                return None
+        except ValueError:
+            return None
+        if not final.endswith(".joblib") or not os.path.isfile(final):
+            return None
+        return final
+
+    direct = _validated(stored_path)
+    if direct is not None:
+        return direct
+
+    basename = os.path.basename(stored_path.replace("\\", "/"))
+    if not basename or basename in (".", ".."):
+        return None
+    return _validated(os.path.join(base, basename))
 
 
 def extract_student_features(
@@ -172,14 +256,12 @@ def get_student_prediction(
         )
 
     reg_path = resolve_artifact_path(reg_registry.artifact_path)
-    if not os.path.exists(reg_path):
+    reg_artifact = _load_artifact_cached(reg_path)
+    if reg_artifact is None:
         return StudentEstimateResponse(
             status="model_unavailable",
             estimate_text="Prediction unavailable: active model or artifact missing."
         )
-
-    # Load artifacts
-    reg_artifact = _load_artifact_cached(reg_path)
     reg_model = reg_artifact["model"]
     residual_std = reg_artifact.get("residual_std", 6.0)
 

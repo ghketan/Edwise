@@ -1,9 +1,12 @@
+from datetime import date, datetime, timezone
 import hashlib
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import os
 import secrets
 from typing import Any, List, Optional
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL as SQLAlchemyURL
 
 # SHA-256 digests of secrets that were published in this repository (the old
 # built-in default and the docker-compose fallback) plus a few classic weak
@@ -43,8 +46,13 @@ class Settings(BaseSettings):
     # demo-only conveniences. MUST be false for any deployment with real data.
     DEMO_MODE: bool = False
 
-    # Database
+    # Database (either DATABASE_URL directly or raw POSTGRES_* components safely encoded via URL builder)
     DATABASE_URL: str = "sqlite:///./edwise.db"
+    POSTGRES_HOST: Optional[str] = None
+    POSTGRES_PORT: int = 5432
+    POSTGRES_USER: Optional[str] = None
+    POSTGRES_PASSWORD: Optional[str] = None
+    POSTGRES_DB: Optional[str] = None
     MIGRATE_ON_START: bool = False
 
     @field_validator("DATABASE_URL", mode="before")
@@ -87,6 +95,8 @@ class Settings(BaseSettings):
 
     # Attendance corrections: teachers may record/correct up to this many days back (administrators: no limit),
     # and changing a record older than ATTENDANCE_REASON_AFTER_DAYS needs a written reason.
+    # SCHOOL_TIMEZONE defines the school's canonical calendar date for future-date and edit-window checks.
+    SCHOOL_TIMEZONE: str = "UTC"
     ATTENDANCE_EDIT_WINDOW_DAYS: int = 14
     ATTENDANCE_REASON_AFTER_DAYS: int = 2
 
@@ -107,7 +117,13 @@ class Settings(BaseSettings):
 
     # File paths
     BASE_DIR: str = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+    # Approved read-only model artifacts directory used by inference.
     MODEL_ARTIFACTS_DIR: str = os.path.join(BASE_DIR, "app", "ml_engine", "artifacts")
+    # Separate writable directory for offline training outputs before promotion/approval.
+    MODEL_TRAINING_OUTPUT_DIR: Optional[str] = None
+    # Rate limiting backend: "memory" (single-worker), "database" (shared SQL atomic), or "redis".
+    RATE_LIMIT_BACKEND: str = "memory"
+    RATE_LIMIT_STORAGE_URL: Optional[str] = None
     EXPORT_DIR: str = os.path.join(BASE_DIR, "exports")
 
     model_config = SettingsConfigDict(
@@ -123,12 +139,36 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_runtime_safety(self) -> "Settings":
+        # If DATABASE_URL was not explicitly overridden and raw Postgres components are provided
+        # (e.g. docker-compose), build the URI with SQLAlchemy's URL builder so reserved characters
+        # in POSTGRES_PASSWORD (@, :, /, ?, #, %, &) are safely percent-encoded.
+        if (
+            "DATABASE_URL" not in self.model_fields_set
+            and self.POSTGRES_HOST
+            and self.POSTGRES_USER
+            and self.POSTGRES_DB
+        ):
+            self.DATABASE_URL = SQLAlchemyURL.create(
+                drivername="postgresql+psycopg2",
+                username=self.POSTGRES_USER,
+                password=self.POSTGRES_PASSWORD,
+                host=self.POSTGRES_HOST,
+                port=self.POSTGRES_PORT,
+                database=self.POSTGRES_DB,
+            ).render_as_string(hide_password=False)
+
         # Uses the validated field values (so a value that only exists in .env is
         # honoured, unlike the previous os.environ lookup).
         if self.ALGORITHM not in _ALLOWED_JWT_ALGORITHMS:
             raise ValueError(f"ALGORITHM must be one of {sorted(_ALLOWED_JWT_ALGORITHMS)}")
         if self.FILE_STORAGE not in ("db", "local"):
             raise ValueError("FILE_STORAGE must be 'db' or 'local'")
+        if self.RATE_LIMIT_BACKEND not in ("memory", "database", "redis"):
+            raise ValueError("RATE_LIMIT_BACKEND must be 'memory', 'database', or 'redis'")
+        try:
+            ZoneInfo(self.SCHOOL_TIMEZONE)
+        except ZoneInfoNotFoundError as exc:
+            raise ValueError(f"Invalid SCHOOL_TIMEZONE '{self.SCHOOL_TIMEZONE}'") from exc
 
         if self.is_production:
             key = self.SECRET_KEY or ""
@@ -155,3 +195,15 @@ class Settings(BaseSettings):
 settings = Settings()
 os.makedirs(settings.MODEL_ARTIFACTS_DIR, exist_ok=True)
 os.makedirs(settings.EXPORT_DIR, exist_ok=True)
+
+
+def get_school_timezone() -> ZoneInfo:
+    return ZoneInfo(settings.SCHOOL_TIMEZONE)
+
+
+def school_today(now_utc: Optional[datetime] = None) -> date:
+    """Return the school's current calendar date according to SCHOOL_TIMEZONE."""
+    current = now_utc or datetime.now(timezone.utc)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=timezone.utc)
+    return current.astimezone(get_school_timezone()).date()

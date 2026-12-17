@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { GraduationCap, LogOut, Calendar, KeyRound } from 'lucide-react';
 
 export default function Navbar() {
-  const { user, role, sessions, activeSession, setActiveSession, logout } = useAuth();
+  const { user, role, sessions, activeSession, setActiveSession, sessionStatus, logout } = useAuth();
 
   const roleBadge = {
     ADMINISTRATOR: 'bg-purple-100 text-purple-800 border-purple-200 dark:bg-purple-900/50 dark:text-purple-300 dark:border-purple-700',
@@ -36,18 +36,23 @@ export default function Navbar() {
         {/* Right Session & Profile Actions */}
         <div className="flex items-center gap-2.5 sm:gap-4">
           {/* Academic Session Selector */}
-          {sessions && sessions.length > 0 && (
+          {sessions && sessions.length > 0 ? (
             <div className="hidden sm:flex items-center gap-1.5 text-xs text-on-surface-variant bg-surface-container-low border border-glass-border px-3 py-1.5 rounded-full shadow-xs">
               <Calendar className="w-3.5 h-3.5 text-secondary" />
               <span className="font-medium text-outline">Session:</span>
               <select
                 value={activeSession?.id || ''}
                 onChange={(e) => {
-                  const selected = sessions.find((s) => s.id === parseInt(e.target.value));
+                  const selected = sessions.find((s) => s.id === parseInt(e.target.value, 10));
                   if (selected) setActiveSession(selected);
                 }}
                 className="bg-transparent font-semibold text-on-surface focus:outline-none cursor-pointer"
               >
+                {!activeSession && (
+                  <option value="" disabled>
+                    Select session...
+                  </option>
+                )}
                 {sessions.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.name} {s.is_active ? '• Active' : ''}
@@ -55,6 +60,15 @@ export default function Navbar() {
                 ))}
               </select>
             </div>
+          ) : (
+            (sessionStatus === 'empty' || sessionStatus === 'error') && (
+              <div className="hidden sm:flex items-center gap-1.5 text-xs text-amber-800 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-full">
+                <Calendar className="w-3.5 h-3.5 text-amber-600" />
+                <span className="font-medium">
+                  {sessionStatus === 'error' ? 'Sessions unavailable' : 'No active session'}
+                </span>
+              </div>
+            )
           )}
 
           {/* User profile & Role Badge */}

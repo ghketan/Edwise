@@ -5,8 +5,9 @@ import math
 import numpy as np
 from sqlalchemy.orm import Session
 from backend.app.api.deps import check_teacher_scope, get_student_class_section
-from backend.app.core.config import settings
+from backend.app.core.config import school_today, settings
 from backend.app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
+from backend.app.core.file_store import delete_db_file, delete_local_file, save_file
 from backend.app.models.academics import (
     Announcement,
     Assignment,
@@ -176,7 +177,7 @@ def save_attendance(
                         f"Attendance for student {entry.student_id} on this date already belongs to a different class"
                     )
                 if existing.status != entry.status or existing.notes != entry.notes:
-                    record_age_days = (datetime.now(timezone.utc).date() - attendance_in.date).days
+                    record_age_days = (school_today() - attendance_in.date).days
                     if record_age_days > settings.ATTENDANCE_REASON_AFTER_DAYS and not change_reason:
                         # Raised before commit: nothing from this request is saved.
                         raise ValidationError(
@@ -496,7 +497,8 @@ def submit_assignment(
     db: Session,
     submission_in: SubmissionCreate,
     student_id: int,
-    user_id: Optional[int] = None
+    user_id: Optional[int] = None,
+    uploaded_file: Optional[tuple] = None,
 ) -> Submission:
     assignment = db.query(Assignment).filter(Assignment.id == submission_in.assignment_id).first()
     if not assignment:
@@ -507,6 +509,9 @@ def submit_assignment(
         Submission.student_id == student_id
     ).first()
 
+    if existing and existing.status == "graded":
+        raise ConflictError("Cannot overwrite an already graded submission")
+
     now = datetime.now(timezone.utc)
     # Determine if late
     due = assignment.due_date
@@ -514,37 +519,61 @@ def submit_assignment(
         due = due.replace(tzinfo=timezone.utc)
     is_late = now > due
 
-    if existing:
-        if existing.status == "graded":
-            raise ConflictError("Cannot overwrite an already graded submission")
-        existing.content = submission_in.content
-        existing.attachment_url = submission_in.attachment_url
-        existing.submitted_at = now
-        existing.status = "late" if is_late else "submitted"
-        db.flush()
-        submission = existing
-    else:
-        submission = Submission(
-            assignment_id=submission_in.assignment_id,
-            student_id=student_id,
-            content=submission_in.content,
-            attachment_url=submission_in.attachment_url,
-            submitted_at=now,
-            status="late" if is_late else "submitted"
-        )
-        db.add(submission)
-        db.flush()
+    superseded_file_name = None
+    internal_prefix = "/api/v1/assignments/files/"
+    new_local_filename = None
 
-    create_audit_entry(
-        db=db,
-        user_id=user_id,
-        action="submission.created",
-        entity_name="submission",
-        entity_id=submission.id,
-        new_values={"assignment_id": submission_in.assignment_id, "status": submission.status},
-        reason="Student submitted assignment"
-    )
-    db.commit()
+    try:
+        if uploaded_file is not None:
+            new_filename, new_bytes = uploaded_file
+            save_file(db, "submission", new_filename, new_bytes)
+            if settings.FILE_STORAGE != "db":
+                new_local_filename = new_filename
+
+        if existing:
+            old_url = existing.attachment_url
+            if old_url and old_url.startswith(internal_prefix) and old_url != submission_in.attachment_url:
+                superseded_file_name = old_url[len(internal_prefix):]
+            existing.content = submission_in.content
+            existing.attachment_url = submission_in.attachment_url
+            existing.submitted_at = now
+            existing.status = "late" if is_late else "submitted"
+            if superseded_file_name:
+                # Remove the superseded database blob atomically in the same transaction.
+                delete_db_file(db, "submission", superseded_file_name)
+            db.flush()
+            submission = existing
+        else:
+            submission = Submission(
+                assignment_id=submission_in.assignment_id,
+                student_id=student_id,
+                content=submission_in.content,
+                attachment_url=submission_in.attachment_url,
+                submitted_at=now,
+                status="late" if is_late else "submitted"
+            )
+            db.add(submission)
+            db.flush()
+
+        create_audit_entry(
+            db=db,
+            user_id=user_id,
+            action="submission.created",
+            entity_name="submission",
+            entity_id=submission.id,
+            new_values={"assignment_id": submission_in.assignment_id, "status": submission.status},
+            reason="Student submitted assignment"
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        if new_local_filename:
+            delete_local_file("submission", new_local_filename)
+        raise
+
+    if superseded_file_name:
+        # Clean up any superseded local-disk copy after the DB commit succeeds (with bounded retries).
+        delete_local_file("submission", superseded_file_name)
     db.refresh(submission)
     return submission
 
@@ -1163,18 +1192,44 @@ def import_marks_csv(
     if not validated_rows:
         raise ValidationError("No valid mark rows found in CSV")
 
+    # Prefetch all relevant existing marks in batches (sorted deterministically; row-locked on PostgreSQL)
+    # so justification validation and writes evaluate the exact same snapshot without N+1 queries.
+    existing_marks = {}
+    dialect_name = db.bind.dialect.name if db.bind is not None else ""
+    batch_size = 500
+    for start in range(0, len(validated_rows), batch_size):
+        chunk = validated_rows[start : start + batch_size]
+        chunk_pairs = {(exam.id, student.id) for exam, student, _ in chunk}
+        chunk_exam_ids = sorted({eid for eid, _ in chunk_pairs})
+        chunk_student_ids = sorted({sid for _, sid in chunk_pairs})
+        q = (
+            db.query(Mark)
+            .filter(
+                Mark.exam_id.in_(chunk_exam_ids),
+                Mark.student_id.in_(chunk_student_ids),
+            )
+            .order_by(Mark.exam_id.asc(), Mark.student_id.asc())
+        )
+        if dialect_name and dialect_name != "sqlite":
+            q = q.with_for_update()
+        for m in q.all():
+            key = (m.exam_id, m.student_id)
+            if key in chunk_pairs:
+                existing_marks[key] = m
+
     # R-014: any change to an existing mark requires an explicit justification
-    changes_existing = False
-    for exam, student, score_float in validated_rows:
-        em = db.query(Mark).filter(Mark.exam_id == exam.id, Mark.student_id == student.id).first()
-        if em and (em.score != score_float or em.is_absent):
-            changes_existing = True
-            break
+    changes_existing = any(
+        (em := existing_marks.get((exam.id, student.id))) is not None
+        and (em.score != score_float or em.is_absent)
+        for exam, student, score_float in validated_rows
+    )
     reason = normalize_reason(reason, required=changes_existing, default="Bulk CSV marks import")
 
     count = 0
+    new_mark_records = []
+    updated_audit_items = []
     for exam, student, score_float in validated_rows:
-        existing_mark = db.query(Mark).filter(Mark.exam_id == exam.id, Mark.student_id == student.id).first()
+        existing_mark = existing_marks.get((exam.id, student.id))
         if existing_mark:
             if existing_mark.score == score_float and not existing_mark.is_absent:
                 count += 1
@@ -1183,17 +1238,7 @@ def import_marks_csv(
             existing_mark.score = score_float
             existing_mark.is_absent = False
             existing_mark.entered_by = entered_by_teacher_id
-            db.flush()
-            create_audit_entry(
-                db=db,
-                user_id=user_id,
-                action="mark.updated",
-                entity_name="mark",
-                entity_id=existing_mark.id,
-                old_values=old_val,
-                new_values={"score": score_float, "is_absent": False},
-                reason=reason
-            )
+            updated_audit_items.append((existing_mark.id, old_val, score_float))
         else:
             new_mark = Mark(
                 exam_id=exam.id,
@@ -1202,18 +1247,35 @@ def import_marks_csv(
                 is_absent=False,
                 entered_by=entered_by_teacher_id
             )
-            db.add(new_mark)
-            db.flush()
-            create_audit_entry(
-                db=db,
-                user_id=user_id,
-                action="mark.created",
-                entity_name="mark",
-                entity_id=new_mark.id,
-                new_values={"score": score_float},
-                reason=reason
-            )
+            new_mark_records.append((new_mark, score_float))
         count += 1
+
+    if new_mark_records:
+        db.add_all([m for m, _ in new_mark_records])
+    if new_mark_records or updated_audit_items:
+        db.flush()
+
+    for mark_id, old_val, score_float in updated_audit_items:
+        create_audit_entry(
+            db=db,
+            user_id=user_id,
+            action="mark.updated",
+            entity_name="mark",
+            entity_id=mark_id,
+            old_values=old_val,
+            new_values={"score": score_float, "is_absent": False},
+            reason=reason
+        )
+    for new_mark, score_float in new_mark_records:
+        create_audit_entry(
+            db=db,
+            user_id=user_id,
+            action="mark.created",
+            entity_name="mark",
+            entity_id=new_mark.id,
+            new_values={"score": score_float},
+            reason=reason
+        )
 
     db.commit()
     return count

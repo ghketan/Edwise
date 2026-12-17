@@ -151,6 +151,7 @@ def test_doubts_admin_answer_no_misattribution_and_validation(client, db, test_d
         headers=s1_headers,
     ).status_code == 404
 
+    # Subject outside student's class -> 422 validation error (not 500 IntegrityError)
     assert client.post(
         "/api/v1/doubts",
         json={
@@ -159,7 +160,7 @@ def test_doubts_admin_answer_no_misattribution_and_validation(client, db, test_d
             "question": "Valid question?",
         },
         headers=s1_headers,
-    ).status_code == 404
+    ).status_code == 422
 
     assert client.post(
         "/api/v1/doubts/99999/answer",
@@ -651,9 +652,21 @@ def test_ai_lesson_plan_lowest_subject_and_schedule(client, db, test_data):
     ])
     db.commit()
 
-    resp = client.get(
+    # Teacher 1 only teaches Math, so their lesson plan is scoped strictly to Math
+    resp_teacher = client.get(
         f"/api/v1/analytics/ai-lesson-plan/{test_data['class_1'].id}?session_id={test_data['session'].id}",
         headers=t1_headers,
+    )
+    assert resp_teacher.status_code == 200
+    teacher_data = resp_teacher.json()
+    assert teacher_data["focus_subject"] == "Math"
+    assert teacher_data["avg_score"] == 85.0
+    assert teacher_data["performance_status"] == "High Performance"
+
+    # Admin sees all subjects in the class and gets the lowest-performing subject (Sci)
+    resp = client.get(
+        f"/api/v1/analytics/ai-lesson-plan/{test_data['class_1'].id}?session_id={test_data['session'].id}",
+        headers=admin_headers,
     )
     assert resp.status_code == 200
     data = resp.json()
@@ -662,15 +675,12 @@ def test_ai_lesson_plan_lowest_subject_and_schedule(client, db, test_data):
     assert data["performance_status"] == "Challenging"
     assert [d["day"] for d in data["weekly_schedule"]] == ["Monday", "Wednesday", "Friday"]
 
-    # Empty marks fallback for Class 11 (Admin)
+    # Empty marks for Class 11 (Admin) -> 422 (refuses to invent placeholder numbers)
     empty_resp = client.get(
         f"/api/v1/analytics/ai-lesson-plan/{test_data['class_2'].id}?session_id={test_data['session'].id}",
         headers=admin_headers,
     )
-    assert empty_resp.status_code == 200
-    assert empty_resp.json()["focus_subject"] == "Mathematics"
-    assert empty_resp.json()["avg_score"] == 68.0
-    assert empty_resp.json()["performance_status"] == "Moderate"
+    assert empty_resp.status_code == 422
 
     # RBAC and invalid IDs
     assert client.get(

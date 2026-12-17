@@ -1,0 +1,7 @@
+{
+  "classifier_v1.joblib": "cbeec6336ed071717fb2510a3d76ba1d82c756bfdf63dff3268520bf1391b314",
+  "kmeans_v1.joblib": "ae76fa4331040a4a73c97abb9bf2eac15da1f317f2be7bb537e05ab993d872ad",
+  "random_forest_v1.joblib": "62377c2fcad1e0e7210de9687493ec17c4a10cdfa52e00f51fcb8b3a2cfcceb3",
+  "regression_v1.joblib": "c00106e8d883bcd61dbc65c9491abfd94c8a1dd0553e2648ebb7d795c0445615",
+  "xgboost_v1.joblib": "eecf7cf74748354ad5885ed0b13633d555dfab1b9da10cbf28e6a56702fd6daf"
+}

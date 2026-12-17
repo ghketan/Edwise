@@ -28,8 +28,12 @@ services:
         condition: service_healthy
     environment:
       ENVIRONMENT: production
-      # URL-encode special characters in POSTGRES_PASSWORD (or use a password without them).
-      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-edwise_user}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-edwise_db}
+      # Pass raw Postgres components so the backend's URL builder percent-encodes reserved password characters.
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:-edwise_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-edwise_db}
       SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env (python -c "import secrets; print(secrets.token_urlsafe(48))")}
       DEMO_MODE: ${DEMO_MODE:-false}
       TRUSTED_PROXY_HOPS: "1"          # the nginx container is the single proxy in front of the API

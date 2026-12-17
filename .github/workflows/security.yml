@@ -25,6 +25,12 @@ jobs:
           pip install -r backend/requirements.txt pytest httpx pip-audit bandit
       - name: Tests (auth, authorization scope, endpoint inventory)
         run: python -m pytest tests -q
+      - name: Tests (backend API, ML, academics, audit hardening)
+        env:
+          DATABASE_URL: sqlite:///:memory:
+        run: |
+          python -m pytest backend/tests -q
+          test -z "$(git status --porcelain backend/app/ml_engine/artifacts)"
       - name: Dependency audit (Python)
         run: pip-audit -r backend/requirements.txt
       - name: Static security scan (bandit; medium+ severity)
@@ -45,6 +51,8 @@ jobs:
       - run: npm ci
       - name: Dependency audit (npm; fails on high or critical)
         run: npm audit --audit-level=high
+      - name: Unit and regression tests
+        run: npm test
       - name: Production build
         run: npm run build
 

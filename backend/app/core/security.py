@@ -128,6 +128,7 @@ def create_refresh_token(data: Dict[str, Any], expires_delta: Optional[timedelta
     if auth_time is not None:
         hard_stop = datetime.fromtimestamp(int(auth_time), tz=timezone.utc) + timedelta(days=settings.SESSION_MAX_DAYS)
         expire = min(expire, hard_stop)
+    to_encode.setdefault("jti", secrets.token_urlsafe(24))
     to_encode.update({"exp": expire, "iat": now, "type": "refresh"})
     return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 

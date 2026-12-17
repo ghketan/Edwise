@@ -126,9 +126,9 @@ export const uploadMarksCsv = async (
 
 export const academicsApi = {
   // Attendance
-  getAttendance: async (params) => {
+  getAttendance: async (params, config = {}) => {
     // Note: query param for date is "date"
-    const res = await api.get('/attendance', { params });
+    const res = await api.get('/attendance', { ...config, params });
     return res.data;
   },
   saveAttendance: async (data) => {

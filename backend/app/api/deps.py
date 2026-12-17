@@ -196,9 +196,16 @@ def student_ids_in_sections(
     ids = set()
     enrolled_any = set()
     if effective_session:
-        for e in db.query(Enrollment).filter(Enrollment.session_id == effective_session).all():
+        enrollments = db.query(Enrollment).filter(Enrollment.session_id == effective_session).all()
+        fallback_ids = [e.student_id for e in enrollments if e.class_id == class_id and e.section_id is None]
+        student_section_map = {}
+        if fallback_ids:
+            for st_id, st_sec in db.query(Student.id, Student.section_id).filter(Student.id.in_(fallback_ids)).all():
+                student_section_map[st_id] = st_sec
+        for e in enrollments:
             enrolled_any.add(e.student_id)
-            if e.class_id == class_id and e.section_id in section_ids:
+            eff_section = e.section_id if e.section_id is not None else student_section_map.get(e.student_id)
+            if e.class_id == class_id and eff_section in section_ids:
                 ids.add(e.student_id)
     for st in db.query(Student).filter(Student.class_id == class_id, Student.section_id.in_(list(section_ids))).all():
         if st.id not in enrolled_any:

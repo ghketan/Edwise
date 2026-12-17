@@ -1,4 +1,5 @@
-import api from './client';
+import axios from 'axios';
+import api, { LOGOUT_TIMEOUT_MS } from './client';
 
 export const authApi = {
   login: async (username, password) => {
@@ -10,13 +11,28 @@ export const authApi = {
     const res = await api.post('/auth/register-student', data);
     return res.data;
   },
-  getMe: async () => {
-    const res = await api.get('/auth/me');
+  getMe: async (config = {}) => {
+    const res = await api.get('/auth/me', config);
     return res.data;
   },
-  logout: async () => {
-    // Revokes every outstanding token of this user on the server.
-    const res = await api.post('/auth/logout');
+  logout: async (config = {}) => {
+    // Revokes every outstanding token of this user on the server with a bounded deadline.
+    const res = await api.post('/auth/logout', null, {
+      timeout: LOGOUT_TIMEOUT_MS,
+      ...config,
+    });
+    return res.data;
+  },
+  logoutWithToken: async (accessToken, timeoutMs = LOGOUT_TIMEOUT_MS) => {
+    if (!accessToken) return null;
+    // Direct bounded revocation using captured outgoing credentials after local state is already cleared.
+    const res = await axios.post(`${api.defaults.baseURL}/auth/logout`, null, {
+      timeout: timeoutMs,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
     return res.data;
   },
   changePassword: async (currentPassword, newPassword) => {

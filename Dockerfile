@@ -18,10 +18,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends build-essential
 # Application source only (see .dockerignore: no .git, .env files, databases or uploads)
 COPY backend ./backend
 
-# Run as an unprivileged user; it must be able to write uploads, exports and ML artifacts.
+# Run as an unprivileged user; keep application source and approved ML artifacts read-only (root-owned).
+# Grant write permissions ONLY to explicit runtime data directories (uploads, exports, training output).
 RUN useradd --system --uid 10001 --home-dir /app --shell /usr/sbin/nologin app \
-    && mkdir -p /app/backend/uploads /app/backend/exports \
-    && chown -R app:app /app
+    && mkdir -p /app/backend/uploads /app/backend/exports /var/lib/edwise/training \
+    && chown -R root:root /app \
+    && chmod -R a-w /app/backend/app/ml_engine/artifacts \
+    && chown -R app:app /app/backend/uploads /app/backend/exports /var/lib/edwise/training
+ENV MODEL_TRAINING_OUTPUT_DIR=/var/lib/edwise/training
 USER app
 
 # Render assigns $PORT; default for local runs.

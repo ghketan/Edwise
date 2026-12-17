@@ -1,6 +1,6 @@
 from backend.app.core.database import Base
 from backend.app.models.base import TimestampMixin
-from backend.app.models.user import User, UserRole
+from backend.app.models.user import RefreshSession, User, UserRole
 from backend.app.models.institution import (
     AcademicSession,
     Class,
@@ -29,6 +29,7 @@ __all__ = [
     "TimestampMixin",
     "User",
     "UserRole",
+    "RefreshSession",
     "AcademicSession",
     "Class",
     "Section",

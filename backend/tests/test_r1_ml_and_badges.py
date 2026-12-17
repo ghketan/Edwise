@@ -87,7 +87,7 @@ def test_ml_switch_model_and_audit_log(client, db, test_data, seeded_regression_
 
     r4 = client.post(
         "/api/v1/ml/switch-model",
-        json={"model_name": "Random Forest Regressor (120 Trees)"},
+        json={"model_name": seeded_regression_models["random_forest"]["model_name"]},
         headers=admin_headers,
     )
     assert r4.status_code == 200
@@ -122,8 +122,14 @@ def test_ml_predict_live_all_roles_and_active_model_reflection(client, test_data
     assert 0.0 <= data["xgb_prediction"] <= 100.0
     assert "Linear" in data["active_model"]
     assert data["active_prediction"] == data["linear_prediction"]
-    assert data["risk_level"] in {"Low Risk", "Medium Risk", "High Risk"}
+    # Students get predicted numbers without risk labels (teacher/admin review only)
+    assert data["risk_level"] is None
     assert 0.5 <= data["recommended_study_hours"] <= 4.0
+
+    # Admin/Teacher receives risk_level alongside predictions
+    resp_admin = client.post("/api/v1/ml/predict-live", json=payload, headers=admin_headers)
+    assert resp_admin.status_code == 200
+    assert resp_admin.json()["risk_level"] in {"Low Risk", "Medium Risk", "High Risk"}
 
     # Switch to XGBoost and confirm predict-live tracks active model
     assert client.post("/api/v1/ml/switch-model", json={"model_name": "xgboost"}, headers=admin_headers).status_code == 200
@@ -214,7 +220,7 @@ def test_student_badges_all_five_badges_and_no_pii(client, db, test_data):
         ))
     db.commit()
 
-    # Check Student 2
+    # Check Student 2 (no peer rank or cohort count exposed)
     r2 = client.get(
         f"/api/v1/analytics/student-badges/{test_data['student_2'].id}?session_id={test_data['session'].id}",
         headers=s2_headers,
@@ -222,12 +228,12 @@ def test_student_badges_all_five_badges_and_no_pii(client, db, test_data):
     assert r2.status_code == 200
     d2 = r2.json()
     assert set(d2.keys()) == {"student_id", "session_id", "rank", "total_students_in_class", "badges"}
-    assert d2["rank"] == 1
-    assert d2["total_students_in_class"] >= 3
+    assert d2["rank"] is None
+    assert d2["total_students_in_class"] == 0
     assert len(d2["badges"]) == 5
     b2 = {b["id"]: b["unlocked"] for b in d2["badges"]}
     assert b2 == {
-        "top_performer": True,
+        "high_achiever": True,
         "attendance_champ": True,
         "subject_ace": True,
         "all_rounder": True,
@@ -241,10 +247,11 @@ def test_student_badges_all_five_badges_and_no_pii(client, db, test_data):
     )
     assert r1.status_code == 200
     d1 = r1.json()
-    assert d1["rank"] == 2
+    assert d1["rank"] is None
+    assert d1["total_students_in_class"] == 0
     b1 = {b["id"]: b["unlocked"] for b in d1["badges"]}
     assert b1 == {
-        "top_performer": False,
+        "high_achiever": False,
         "attendance_champ": False,
         "subject_ace": True,
         "all_rounder": False,
@@ -258,10 +265,11 @@ def test_student_badges_all_five_badges_and_no_pii(client, db, test_data):
     )
     assert r3.status_code == 200
     d3 = r3.json()
-    assert d3["rank"] == 3
+    assert d3["rank"] is None
+    assert d3["total_students_in_class"] == 0
     b3 = {b["id"]: b["unlocked"] for b in d3["badges"]}
     assert b3 == {
-        "top_performer": False,
+        "high_achiever": False,
         "attendance_champ": False,
         "subject_ace": False,
         "all_rounder": False,
@@ -287,10 +295,10 @@ def test_student_badges_zero_marks_edge_case(client, db, test_data):
     assert resp.status_code == 200
     data = resp.json()
     assert data["rank"] is None
-    assert data["total_students_in_class"] == 1
+    assert data["total_students_in_class"] == 0
     badges_map = {b["id"]: b["unlocked"] for b in data["badges"]}
     assert badges_map == {
-        "top_performer": False,
+        "high_achiever": False,
         "attendance_champ": False,
         "subject_ace": False,
         "all_rounder": False,
