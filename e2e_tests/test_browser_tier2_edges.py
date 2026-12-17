@@ -1197,11 +1197,13 @@ def test_T2_F21_03_unknown_route_redirects_by_auth_state(
 ) -> None:
     page, _ = page_with_watcher
     page.goto(f"{frontend_url}/nonexistent/page/xyz", wait_until="domcontentloaded")
-    expect(page).to_have_url(re.compile(r"/login"), timeout=10000)
+    expect(page).to_have_url(f"{frontend_url}/login", timeout=10000)
+    expect(page.get_by_role("button", name="Sign In to Portal")).to_be_visible(timeout=15000)
 
     ui_login(page, frontend_url, *STUDENT_1_CREDS, expected_url_part="/student")
     page.goto(f"{frontend_url}/nonexistent/page/xyz", wait_until="domcontentloaded")
-    expect(page).to_have_url(re.compile(r"/student"), timeout=10000)
+    expect(page).to_have_url(f"{frontend_url}/student", timeout=10000)
+    expect(page.locator("#doubt-subject-select")).to_be_visible(timeout=15000)
 
 
 def test_T2_F21_04_nested_routes_survive_reload_and_history_navigation(

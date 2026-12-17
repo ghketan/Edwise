@@ -36,7 +36,11 @@ def ui_login(
     password: str,
     expected_url_part: Optional[str] = None,
 ) -> None:
-    page.goto(f"{frontend_url}/login", wait_until="domcontentloaded")
+    # A redirect can update the URL before the lazy login module finishes loading.
+    # Reuse that page so a second navigation doesn't cancel the module request.
+    login_url = f"{frontend_url}/login"
+    if page.url != login_url:
+        page.goto(login_url, wait_until="domcontentloaded")
     username_input = page.get_by_placeholder("e.g. admin or teacher_sarah")
     username_input.wait_for(state="visible", timeout=15000)
     username_input.fill(username)
@@ -69,6 +73,8 @@ def ui_logout(page: Page) -> None:
         "() => window.location.pathname.endsWith('/login')",
         timeout=10000,
     )
+    expect(page.get_by_role("button", name="Sign In to Portal")).to_be_visible(timeout=15000)
+
 
 def select_marks_exam(page: Page, exam_id: int) -> None:
     page.get_by_label("Exam", exact=True).select_option(value=str(exam_id))
