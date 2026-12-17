@@ -1,4 +1,6 @@
-# EDWISE post-deploy checklist
+# EDWISE public demo post-deploy checklist
+
+This checklist assumes synthetic data and the demo hosts. For a school use the [school release runbook](SCHOOL_RELEASE.md). Keep school credentials out of the demo and smoke-test commands.
 
 Run after every deploy that touches the backend, the headers or the auth code. About 15 minutes.
 
@@ -6,7 +8,7 @@ Run after every deploy that touches the backend, the headers or the auth code. A
 - Render env: `ENVIRONMENT=production`, `SECRET_KEY` (new, 32+ chars), `DATABASE_URL` (Neon, `sslmode=require`),
   `TRUSTED_PROXY_HOPS=2` (Render sits behind Cloudflare, so two proxies; measured on the live service), `DEMO_MODE=true` for the public demo only, optional `FILE_STORAGE=db` (default).
 - Cloudflare Pages env: `VITE_API_URL=https://<api>/api/v1`, `VITE_SHOW_DEMO=true` for the demo site only.
-- CI is green on the branch you are deploying (tests, pip-audit, bandit, npm audit, gitleaks).
+- Check all release jobs on the exact commit being deployed.
 
 ## 1. Automated checks (2 minutes)
 
@@ -65,7 +67,7 @@ The script cannot see server logs, so this is manual:
 
 ## 6. Roll-back
 - Frontend: Cloudflare Pages -> Deployments -> "Rollback" to the previous build.
-- Backend: Render -> Deploys -> redeploy the previous commit. New columns/tables are additive and harmless to older code.
+- Verify [schema and access compatibility](MIGRATIONS.md) on an isolated copy before switching back to the previous backend.
 - A leaked or doubted `SECRET_KEY`: set a new value and redeploy (everyone is signed out once).
 
 ## If the smoke test reports a FAIL

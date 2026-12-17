@@ -1,5 +1,7 @@
 # EDWISE — Learning Analytics & Academic Intelligence Platform
 
+> **Using real records?** Start with the [school release runbook](docs/SCHOOL_RELEASE.md) and [migration guide](docs/MIGRATIONS.md). School mode requires staff MFA and disables predictive features. Keep the public demo separate.
+
 [![Python](https://img.shields.io/badge/Python-3.12-blue.svg?logo=python&logoColor=white)](https://python.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
 [![React](https://img.shields.io/badge/React-18-61DAFB.svg?logo=react&logoColor=black)](https://react.dev)
@@ -124,7 +126,7 @@ XGBoost's OpenMP runtime added an unshared **~130 MB** of resident memory, so th
 ## 🚀 Local development setup
 
 ### Prerequisites
-- **Python 3.12+**, **Node.js 20+** with npm, **Git**
+- **Python 3.12+**, **Node.js 24 LTS (24.15.0 or later)** with npm, **Git**
 
 ### 1. Clone
 ```bash
@@ -136,23 +138,23 @@ cd Edwise
 ```bash
 python -m venv venv
 # Windows: venv\Scripts\activate      Linux/macOS: source venv/bin/activate
-pip install -r backend/requirements.txt
+pip install -r backend/requirements-dev.txt
 
 cp .env.example .env            # optional: in development a random SECRET_KEY is generated if left empty
 
 # Seed the public demo accounts (local development only; the seed is skipped unless DEMO_MODE=true or --force is given)
-python backend/seed_data.py --force
+python -m backend.seed_data --force
 
 uvicorn backend.app.main:app --reload --port 8000
 ```
 - Swagger UI: <http://localhost:8000/docs>   ·   Health: <http://localhost:8000/health>
 - For a real (non-demo) installation create the first administrator instead of seeding demo accounts:
-  `python backend/scripts/create_admin.py`
+  [follow the school bootstrap and MFA procedure](docs/SCHOOL_RELEASE.md).
 
 ### 3. Frontend
 ```bash
 cd frontend
-npm install
+npm ci
 npm run dev          # Vite dev server on http://localhost:5173, proxies /api to http://localhost:8000
 ```
 
@@ -181,13 +183,16 @@ them does not revoke other visitors' sessions.
 
 ```bash
 python -m pytest tests -q
+python -m pytest backend/tests -q
+npm --prefix frontend test
+npm --prefix frontend run build
 ```
 The suite covers sign-in, lock-out, token revocation and logout, forced password change, roster claim codes, teacher
 section/subject scoping, student PII, file upload/download, CORS and security headers, and an **endpoint inventory** that
 fails if any `/api/v1` route is reachable without authentication or accepts the wrong role. The same checks run in CI
 (`.github/workflows/security.yml`) together with `pip-audit`, `bandit`, `npm audit`, a production build and a secret scan.
 
-After a deployment run the smoke test and the manual checklist:
+For the synthetic public demo, run the smoke test and the manual checklist after deployment.
 ```bash
 python scripts/smoke_test.py --api https://<api-host> --frontend https://<frontend-host>
 ```
@@ -195,9 +200,11 @@ See [`docs/POST_DEPLOY_CHECKLIST.md`](docs/POST_DEPLOY_CHECKLIST.md).
 
 ---
 
-## 🌐 Production deployment guide
+## 🌐 Public demo deployment
 
-Stack for a zero-cost deployment: **Neon** (PostgreSQL), **Render** (Docker web service, 512 MB) and **Cloudflare Pages** (frontend).
+This section applies only to the isolated public demo with synthetic records. Use the [school release runbook](docs/SCHOOL_RELEASE.md) for a real deployment.
+
+Demo stack using **Neon** (PostgreSQL), **Render** (Docker web service, 512 MB) and **Cloudflare Pages** (frontend).
 
 ### 1. Database (Neon)
 Create a database and copy the connection string (`postgresql://<user>:<password>@<host>/<db>?sslmode=require`).
@@ -225,7 +232,7 @@ start in production with a missing, short or publicly known `SECRET_KEY`.
 - Environment variables: `VITE_API_URL=https://<render-host>/api/v1`; for the demo only `VITE_SHOW_DEMO=true`;
   optional `VITE_IDLE_MINUTES` (default 30; `0` disables the idle sign-out).
 - `frontend/public/_redirects` provides SPA routing and `frontend/public/_headers` sets the security headers and a
-  Content-Security-Policy (update its `connect-src` if the API host changes).
+  Content-Security-Policy. The build adds the HTTPS origin from `VITE_API_URL` to `connect-src`.
 
 ---
 
@@ -248,12 +255,12 @@ start in production with a missing, short or publicly known `SECRET_KEY`.
 - **Audited changes:** edits to marks, grades, attendance, accounts and roster actions are logged with a reason where required.
 
 ### Known limitations
-- The ML models use synthetic data; metrics describe the generator, not real students.
-- Rate limits are kept in memory in a single process (fine for one Render instance; use a shared store such as Redis for several).
+- Predictive models use synthetic data and are disabled in school mode.
+- The default in-memory rate limiter applies to one process. School Compose uses shared PostgreSQL limits.
 - The audit log is append-only in the application but not tamper-proof against someone with direct database access.
 - Sessions use a shared HS256 secret; rotating `SECRET_KEY` signs everyone out.
-- Schema changes are applied by a small start-up upgrader, not by Alembic migrations.
-- Free-tier hosting: cold starts after idle periods, and Neon's free storage (0.5 GB) also holds uploaded files.
+- School startup requires a verified Alembic revision. Development and demo can use legacy initialization.
+- Size hosting for the peak school day and include database-backed uploads in recovery and storage estimates.
 
 ---
 

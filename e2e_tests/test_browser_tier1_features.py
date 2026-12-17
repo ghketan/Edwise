@@ -12,8 +12,9 @@ import httpx
 from playwright.sync_api import Page, expect
 import pytest
 
-from helpers.auth import api_login, auth_headers_for, ui_login, ui_logout
+from helpers.auth import select_marks_exam, api_login, auth_headers_for, ui_login, ui_logout
 from helpers.seed_helpers import (
+    fixture_today,
     ADMIN_CREDS,
     CLASS_ID,
     SESSION_ID,
@@ -24,6 +25,7 @@ from helpers.seed_helpers import (
     STUDENT_3_ID,
     SUBJECT_MATH_ID,
     SUBJECT_SCI_ID,
+    TEACHER_ALAN_CREDS,
     TEACHER_SARAH_CREDS,
     claim_student_account,
     create_announcement,
@@ -219,7 +221,7 @@ def test_T1_F10_01_student_sees_future_exam_countdown_and_names(
         api_client,
         teacher_sarah_headers,
         name=exam_name,
-        exam_date=date.today() + timedelta(days=4),
+        exam_date=fixture_today() + timedelta(days=4),
     )
     page, _ = page_with_watcher
     ui_login(page, frontend_url, *STUDENT_1_CREDS, expected_url_part="/student")
@@ -236,7 +238,7 @@ def test_T1_F10_02_student_sees_today_exam_badge(
     teacher_sarah_headers: Dict[str, str],
 ) -> None:
     exam_name = f"Today Exam {unique_tag()}"
-    create_exam(api_client, teacher_sarah_headers, name=exam_name, exam_date=date.today())
+    create_exam(api_client, teacher_sarah_headers, name=exam_name, exam_date=fixture_today())
 
     page, _ = page_with_watcher
     ui_login(page, frontend_url, *STUDENT_1_CREDS, expected_url_part="/student")
@@ -267,7 +269,7 @@ def test_T1_F10_04_student_downloads_exam_datesheet_pdf(
         api_client,
         teacher_sarah_headers,
         name=exam_name,
-        exam_date=date.today() + timedelta(days=3),
+        exam_date=fixture_today() + timedelta(days=3),
     )
     pdf_bytes = b"%PDF-1.4 browser download verification\n%%EOF"
     upload_exam_datesheet(
@@ -887,7 +889,8 @@ def test_T1_F18_01_teacher_sees_student_doubts_with_student_and_subject(
     ui_login(page, frontend_url, *TEACHER_SARAH_CREDS, expected_url_part="/teacher")
 
     expect(page.get_by_text("Alex Carter", exact=False).first).to_be_visible(timeout=10000)
-    expect(page.get_by_text("practical assessment", exact=False).first).to_be_visible()
+    expect(page.get_by_text("quadratic factorisation", exact=False).first).to_be_visible()
+    expect(page.get_by_text("practical assessment", exact=False)).to_have_count(0)
 
 
 def test_T1_F18_02_teacher_filters_doubt_hub_by_pending_status(
@@ -895,7 +898,7 @@ def test_T1_F18_02_teacher_filters_doubt_hub_by_pending_status(
     frontend_url: str,
 ) -> None:
     page, _ = page_with_watcher
-    ui_login(page, frontend_url, *TEACHER_SARAH_CREDS, expected_url_part="/teacher")
+    ui_login(page, frontend_url, *TEACHER_ALAN_CREDS, expected_url_part="/teacher")
 
     hub = page.locator("section, div").filter(has_text=re.compile(r"Doubt.*Hub|Student Doubts", re.I)).last
     status_sel = hub.locator("select").filter(has_text=re.compile(r"Pending", re.I)).first
@@ -909,16 +912,17 @@ def test_T1_F18_03_teacher_filters_doubt_hub_by_subject(
     frontend_url: str,
 ) -> None:
     page, _ = page_with_watcher
-    ui_login(page, frontend_url, *TEACHER_SARAH_CREDS, expected_url_part="/teacher")
+    ui_login(page, frontend_url, *TEACHER_ALAN_CREDS, expected_url_part="/teacher")
 
-    hub = page.locator("section, div").filter(has_text=re.compile(r"Doubt.*Hub|Student Doubts", re.I)).last
-    subj_sel = hub.locator("select").filter(has_text=re.compile(r"Science", re.I)).first
+    subj_sel = page.locator("select").filter(has_text="All Subjects")
     subj_sel.select_option(label="Science")
     expect(page.get_by_text("practical assessment", exact=False)).to_be_visible()
     expect(page.get_by_text("quadratic factorisation", exact=False)).not_to_be_visible()
 
+    subj_sel.select_option(label="Mathematics")
+    expect(page.get_by_text("No student doubts matching", exact=False)).to_be_visible()
     subj_sel.select_option(index=0)
-    expect(page.get_by_text("quadratic factorisation", exact=False)).to_be_visible()
+    expect(page.get_by_text("practical assessment", exact=False)).to_be_visible()
 
 
 def test_T1_F18_04_teacher_submits_answer_in_doubt_hub(
@@ -1000,6 +1004,7 @@ def test_T1_F19_02_teacher_uploads_valid_marks_csv_in_ui(
     ui_login(page, stack.frontend_url, *TEACHER_SARAH_CREDS, expected_url_part="/teacher")
     page.goto(f"{stack.frontend_url}/teacher/marks", wait_until="domcontentloaded")
 
+    select_marks_exam(page, exam["id"])
     csv_panel = page.locator("section, div").filter(has_text=re.compile(r"Bulk.*CSV|CSV.*Upload", re.I)).last
     csv_panel.locator('input[type="file"]').first.set_input_files(str(csv_path))
     with page.expect_response(lambda r: "/api/v1/marks/upload-csv" in r.url and r.request.method == "POST") as resp_info:
@@ -1040,6 +1045,7 @@ def test_T1_F19_04_teacher_uploads_exam_datesheet_pdf_in_ui(
 
     ds_input = page.locator('input[type="file"][accept*="pdf" i]').first
     with page.expect_response(lambda r: f"/api/v1/exams/{exam['id']}/datesheet" in r.url and r.request.method == "POST") as resp_info:
+        expect(ds_input).to_be_enabled()
         ds_input.set_input_files(str(pdf_path))
         upload_btns = page.get_by_role("button", name=re.compile(r"Upload Datesheet|Attach Datesheet", re.I))
         if upload_btns.count() > 0:

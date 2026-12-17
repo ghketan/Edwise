@@ -1,12 +1,17 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 import uuid
 
 import httpx
 
 from .auth import auth_headers_for
+
+def fixture_today() -> date:
+    """Match the isolated server's SCHOOL_TIMEZONE even across local midnight."""
+    return datetime.now(timezone.utc).date()
+
 
 # Authoritative seeded credentials (backend/seed_data.py)
 ADMIN_CREDS: Tuple[str, str] = ("admin", "Admin@123")
@@ -64,7 +69,7 @@ def create_exam(
         "subject_id": subject_id,
         "name": name or f"Exam {unique_tag()}",
         "exam_type": exam_type,
-        "date": (exam_date or (date.today() + timedelta(days=5))).isoformat(),
+        "date": (exam_date or (fixture_today() + timedelta(days=5))).isoformat(),
         "time_slot": time_slot,
         "max_marks": max_marks,
         "weightage": weightage,
@@ -266,9 +271,9 @@ def record_attendance_days(
     session_id: int = SESSION_ID,
     start_date: Optional[date] = None,
 ) -> None:
-    base = start_date or date.today() - timedelta(days=present_count + absent_count)
+    base = start_date or fixture_today() - timedelta(days=present_count + absent_count)
     # Historical fixture creation uses the school office role. Teacher window tests are separate.
-    if base < date.today() - timedelta(days=14):
+    if base < fixture_today() - timedelta(days=14):
         headers = auth_headers_for(client, ADMIN_CREDS)
     idx = 0
     for status, total in (("present", present_count), ("absent", absent_count)):

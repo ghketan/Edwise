@@ -73,33 +73,33 @@ def browser(playwright_instance: Playwright) -> Iterator[Browser]:
         br.close()
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def api_client(api_url: str) -> Iterator[httpx.Client]:
     with httpx.Client(base_url=api_url, timeout=20.0) as client:
         yield client
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def admin_headers(api_client: httpx.Client) -> Dict[str, str]:
     return auth_headers_for(api_client, ADMIN_CREDS)
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def teacher_sarah_headers(api_client: httpx.Client) -> Dict[str, str]:
     return auth_headers_for(api_client, TEACHER_SARAH_CREDS)
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def teacher_alan_headers(api_client: httpx.Client) -> Dict[str, str]:
     return auth_headers_for(api_client, TEACHER_ALAN_CREDS)
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def student_1_headers(api_client: httpx.Client) -> Dict[str, str]:
     return auth_headers_for(api_client, STUDENT_1_CREDS)
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def student_2_headers(api_client: httpx.Client) -> Dict[str, str]:
     return auth_headers_for(api_client, STUDENT_2_CREDS)
 
@@ -110,6 +110,7 @@ def browser_context(browser: Browser) -> Iterator[BrowserContext]:
         accept_downloads=True,
         viewport={"width": 1280, "height": 800},
     )
+    ctx.set_default_timeout(12000)
     try:
         yield ctx
     finally:
@@ -155,6 +156,7 @@ def fresh_isolated_stack(browser: Browser) -> Iterator[Tuple[IsolatedStack, Page
         accept_downloads=True,
         viewport={"width": 1280, "height": 800},
     )
+    ctx.set_default_timeout(12000)
     page = ctx.new_page()
     watcher = BrowserErrorWatcher(page, frontend_url=fe_u, api_url=api_u)
     client = httpx.Client(base_url=api_u, timeout=20.0)

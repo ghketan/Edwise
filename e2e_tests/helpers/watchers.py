@@ -87,7 +87,8 @@ class BrowserErrorWatcher:
         if not self._is_same_origin(url):
             return
         failure = request.failure or "unknown"
-        if failure == "net::ERR_ABORTED" and request.resource_type == "document":
+        # Navigation can cancel an in-flight read. Never hide interrupted writes.
+        if failure == "net::ERR_ABORTED" and request.method == "GET" and request.resource_type in ("document", "xhr", "fetch"):
             return
         self.request_failures.append(
             f"[requestfailed] {request.method} {url} ({request.resource_type}: {failure})"

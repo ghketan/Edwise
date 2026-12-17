@@ -9,6 +9,7 @@ import pytest
 
 from helpers.auth import auth_headers_for
 from helpers.seed_helpers import (
+    fixture_today,
     ADMIN_CREDS,
     CLASS_ID,
     EXAM_1_ID,
@@ -373,7 +374,7 @@ def test_T1_F3_04_exam_list_includes_subject_and_class_names(
 def test_T1_F3_05_created_future_exam_countdown_and_enriched_names(
     api_client: httpx.Client, teacher_sarah_headers: Dict[str, str]
 ) -> None:
-    future_date = date.today() + timedelta(days=5)
+    future_date = fixture_today() + timedelta(days=5)
     exam = create_exam(
         api_client,
         teacher_sarah_headers,

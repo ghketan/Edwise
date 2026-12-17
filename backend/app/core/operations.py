@@ -5,15 +5,14 @@ import time
 from alembic.script import ScriptDirectory
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse
-from prometheus_client import CollectorRegistry, Histogram, Gauge, generate_latest, CONTENT_TYPE_LATEST
+from prometheus_client import Histogram, Gauge, generate_latest, CONTENT_TYPE_LATEST
 from sqlalchemy import text
 
 from backend.app.core.config import settings
-from backend.app.core.database import engine
+from backend.app.core.database import REGISTRY, engine
 from backend.app.core.mfa import cipher
 from backend.app.core.migrations import make_config
 
-REGISTRY = CollectorRegistry()
 LATENCY = Histogram("edwise_http_seconds", "Time to response headers", ["route", "method", "status"],
                     registry=REGISTRY)
 POOL = Gauge("edwise_connections_in_use", "Connections currently checked out", registry=REGISTRY)

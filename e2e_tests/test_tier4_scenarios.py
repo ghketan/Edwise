@@ -8,8 +8,10 @@ from typing import Tuple
 from playwright.sync_api import Page, expect
 import pytest
 
-from helpers.auth import auth_headers_for, ui_login, ui_logout
+from helpers.auth import select_marks_exam, auth_headers_for, ui_login, ui_logout
 from helpers.seed_helpers import (
+    fixture_today,
+    create_doubt,
     ADMIN_CREDS,
     CLASS_ID,
     SESSION_ID,
@@ -57,7 +59,7 @@ def test_T4_01_exam_prep_and_student_self_service_day(
         stack.api_client,
         sarah_h,
         name=f"Term Finals {unique_tag()}",
-        exam_date=date.today() + timedelta(days=3),
+        exam_date=fixture_today() + timedelta(days=3),
     )
     pdf_bytes = b"%PDF-1.4 T4_01 Term Finals Schedule\n%%EOF"
     upload_exam_datesheet(stack.api_client, sarah_h, exam["id"], filename="finals_t4.pdf", content=pdf_bytes)
@@ -116,6 +118,8 @@ def test_T4_02_teacher_remediation_and_bulk_assessment_workflow(
     tmp_path: Path,
 ) -> None:
     stack, page, _ = fresh_isolated_stack
+    student = auth_headers_for(stack.api_client, STUDENT_1_CREDS)
+    question = create_doubt(stack.api_client, student)["question"]
     ui_login(page, stack.frontend_url, *TEACHER_SARAH_CREDS, expected_url_part="/teacher")
 
     # 1. AI Remedial Lesson Plan
@@ -127,18 +131,18 @@ def test_T4_02_teacher_remediation_and_bulk_assessment_workflow(
 
     # 2. Notice Board create + delete
     notice_title = f"T402 Notice {unique_tag()}"
-    board = page.locator("section, div").filter(has_text=re.compile(r"Notice Board|Announcements", re.I)).last
+    board = page.locator("form").filter(has=page.locator("#notice-priority"))
+    board.locator("#notice-target-class").select_option(label="Grade 10")
     board.get_by_placeholder(re.compile(r"title", re.I)).first.fill(notice_title)
     board.locator("textarea").first.fill("T402 remediation notice")
     board.locator("select").filter(has_text=re.compile(r"Normal|High", re.I)).first.select_option("High")
-    board.locator("select").filter(has_text=re.compile(r"Grade 10", re.I)).first.select_option(label="Grade 10")
     with page.expect_response(lambda r: "/api/v1/announcements" in r.url and r.status == 200):
         board.get_by_role("button", name=re.compile(r"Post|Create|Publish|Add", re.I)).first.click()
     expect(page.get_by_text(notice_title)).to_be_visible(timeout=10000)
 
     # 3. Doubt Resolution Hub
     ans_text = f"T402 practical explanation [{unique_tag()}]"
-    d_card = page.locator("div, li").filter(has_text="practical assessment").filter(
+    d_card = page.locator("div, li").filter(has_text=question).filter(
         has=page.get_by_role("button", name=re.compile(r"Answer|Reply|Resolve|Submit", re.I))
     ).last
     d_card.locator("input, textarea").first.fill(ans_text)
@@ -158,6 +162,7 @@ def test_T4_02_teacher_remediation_and_bulk_assessment_workflow(
 
     csv_path = tmp_path / "t402_marks.csv"
     csv_path.write_text("Admission Number,Exam ID,Score\nSTU1001,1,48\nSTU1002,1,50\n", encoding="utf-8")
+    select_marks_exam(page, 1)
     csv_panel = page.locator("section, div").filter(has_text=re.compile(r"Bulk.*CSV|CSV.*Upload", re.I)).last
     csv_panel.locator('input[type="file"]').first.set_input_files(str(csv_path))
     with page.expect_response(lambda r: "/api/v1/marks/upload-csv" in r.url and r.status == 200) as csv_resp:
@@ -168,6 +173,7 @@ def test_T4_02_teacher_remediation_and_bulk_assessment_workflow(
     pdf_path.write_bytes(b"%PDF-1.4 T4_02 datesheet")
     ds_input = page.locator('input[type="file"][accept*="pdf" i]').first
     with page.expect_response(lambda r: "/datesheet" in r.url and r.status == 200):
+        expect(ds_input).to_be_enabled()
         ds_input.set_input_files(str(pdf_path))
         btns = page.get_by_role("button", name=re.compile(r"Upload Datesheet|Attach Datesheet", re.I))
         if btns.count() > 0:
@@ -348,17 +354,17 @@ def test_T4_07_urgent_exam_reschedule_and_same_day_datesheet_broadcast(
 ) -> None:
     stack, page, _ = fresh_isolated_stack
     sarah_h = auth_headers_for(stack.api_client, TEACHER_SARAH_CREDS)
-    exam = create_exam(stack.api_client, sarah_h, name="Pop Quiz - Algebra", exam_date=date.today())
+    exam = create_exam(stack.api_client, sarah_h, name="Pop Quiz - Algebra", exam_date=fixture_today())
     png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00"
     png_path = tmp_path / "pop_quiz.png"
     png_path.write_bytes(png_bytes)
 
     ui_login(page, stack.frontend_url, *TEACHER_SARAH_CREDS, expected_url_part="/teacher")
-    board = page.locator("section, div").filter(has_text=re.compile(r"Notice Board|Announcements", re.I)).last
+    board = page.locator("form").filter(has=page.locator("#notice-priority"))
+    board.locator("#notice-target-class").select_option(label="Grade 10")
     board.get_by_placeholder(re.compile(r"title", re.I)).first.fill("Today's Exam Room Change")
     board.locator("textarea").first.fill("Room changed to Hall B.")
     board.locator("select").filter(has_text=re.compile(r"Normal|High", re.I)).first.select_option("High")
-    board.locator("select").filter(has_text=re.compile(r"Grade 10", re.I)).first.select_option(label="Grade 10")
     with page.expect_response(lambda r: "/api/v1/announcements" in r.url and r.status == 200):
         board.get_by_role("button", name=re.compile(r"Post|Create|Publish|Add", re.I)).first.click()
 
@@ -366,6 +372,7 @@ def test_T4_07_urgent_exam_reschedule_and_same_day_datesheet_broadcast(
     page.locator("select").filter(has_text=exam["name"]).first.select_option(value=str(exam["id"]))
     ds_input = page.locator('input[type="file"][accept*="pdf" i]').first
     with page.expect_response(lambda r: f"/api/v1/exams/{exam['id']}/datesheet" in r.url and r.status == 200):
+        expect(ds_input).to_be_enabled()
         ds_input.set_input_files(str(png_path))
         btns = page.get_by_role("button", name=re.compile(r"Upload Datesheet|Attach Datesheet", re.I))
         if btns.count() > 0:
@@ -415,7 +422,8 @@ def test_T4_08_multi_subject_doubt_triage_and_announcement_cleanup(
     with page.expect_response(lambda r: "/answer" in r.url and r.status == 200):
         m_card.get_by_role("button", name=re.compile(r"Answer|Reply|Resolve|Submit", re.I)).first.click()
 
-    board = page.locator("section, div").filter(has_text=re.compile(r"Notice Board|Announcements", re.I)).last
+    board = page.locator("form").filter(has=page.locator("#notice-priority"))
+    board.locator("#notice-target-class").select_option(label="Grade 10")
     temp_notice = f"T408 Temp Notice {unique_tag()}"
     board.get_by_placeholder(re.compile(r"title", re.I)).first.fill(temp_notice)
     board.locator("textarea").first.fill("Temporary")
@@ -457,6 +465,7 @@ def test_T4_09_remediation_feedback_loop_csv_to_lesson_plan_to_retest(
 
     ui_login(page, stack.frontend_url, *TEACHER_ALAN_CREDS, expected_url_part="/teacher")
     page.goto(f"{stack.frontend_url}/teacher/marks", wait_until="domcontentloaded")
+    select_marks_exam(page, sci_exam["id"])
     csv_panel = page.locator("section, div").filter(has_text=re.compile(r"Bulk.*CSV|CSV.*Upload", re.I)).last
     csv_panel.locator('input[type="file"]').first.set_input_files(str(low_csv))
     with page.expect_response(lambda r: "/api/v1/marks/upload-csv" in r.url and r.status == 200):
@@ -474,6 +483,7 @@ def test_T4_09_remediation_feedback_loop_csv_to_lesson_plan_to_retest(
     high_csv = tmp_path / "high_sci.csv"
     high_csv.write_text(f"Admission Number,Exam ID,Score\nSTU1001,{sci_exam['id']},92\nSTU1002,{sci_exam['id']},94\n", encoding="utf-8")
     page.goto(f"{stack.frontend_url}/teacher/marks", wait_until="domcontentloaded")
+    select_marks_exam(page, sci_exam["id"])
     csv_panel = page.locator("section, div").filter(has_text=re.compile(r"Bulk.*CSV|CSV.*Upload", re.I)).last
     csv_panel.locator('input[type="file"]').first.set_input_files(str(high_csv))
     with page.expect_response(lambda r: "/api/v1/marks/upload-csv" in r.url and r.status == 200):
@@ -493,15 +503,18 @@ def test_T4_10_token_refresh_and_session_continuity_across_study_session(
     stack, page, watcher = fresh_isolated_stack
     ui_login(page, stack.frontend_url, *STUDENT_1_CREDS, expected_url_part="/student")
 
-    with watcher.allow_status(401):
-        page.evaluate("() => localStorage.setItem('access_token', 'stale.expired.jwt')")
+    with watcher.allow_status(401), page.expect_response(
+        lambda r: "/api/v1/auth/refresh" in r.url and r.status == 200
+    ):
+        page.evaluate("() => sessionStorage.setItem('access_token', 'stale.expired.jwt')")
         page.locator('aside nav a[href="/student/assignments"]').click()
         page.wait_for_url("**/student/assignments**", wait_until="commit", timeout=10000)
-        page.locator('aside nav a[href="/student"]').click()
-        page.wait_for_url("**/student", wait_until="commit", timeout=10000)
+    page.locator('aside nav a[href="/student"]').click()
+    page.wait_for_url("**/student", wait_until="commit", timeout=10000)
 
     q = f"T410 post-refresh doubt [{unique_tag()}]"
     doubt_card = page.locator("section, div").filter(has_text=re.compile(r"Doubt Clearing|Ask a Doubt", re.I)).last
+    page.locator("#doubt-subject-select").select_option(label="Mathematics")
     doubt_card.locator("textarea, input[type='text']").first.fill(q)
     with page.expect_response(lambda r: "/api/v1/doubts" in r.url and r.request.method == "POST"):
         doubt_card.get_by_role("button", name=re.compile(r"Submit|Ask|Send", re.I)).first.click()

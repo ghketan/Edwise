@@ -1,3 +1,4 @@
+from backend.app.core.config import school_today
 from datetime import date, timedelta
 import pytest
 from backend.app.core.config import settings
@@ -363,7 +364,7 @@ def test_exam_response_includes_names_and_countdown(client, db, test_data):
     admin_headers = {"Authorization": f"Bearer {make_token(test_data['user_admin'])}"}
     t1_headers = {"Authorization": f"Bearer {make_token(test_data['user_teacher_1'], teacher_id=test_data['teacher_1'].id)}"}
     t2_headers = {"Authorization": f"Bearer {make_token(test_data['user_teacher_2'], teacher_id=test_data['teacher_2'].id)}"}
-    today = date.today()
+    today = school_today()
 
     e_past = Exam(
         session_id=test_data["session"].id,
@@ -450,7 +451,7 @@ def test_datesheet_upload_download_and_scoping(client, db, test_data, tmp_path, 
         section_id=test_data["section_1"].id,
         subject_id=test_data["subj_math"].id,
         name="Midterm Math",
-        date=date.today() + timedelta(days=3),
+        date=school_today() + timedelta(days=3),
         max_marks=100.0,
         teacher_id=test_data["teacher_1"].id,
     )
@@ -957,7 +958,7 @@ def test_datesheet_double_dot_filename_roundtrip(client, db, test_data, tmp_path
         section_id=test_data["section_1"].id,
         subject_id=test_data["subj_math"].id,
         name="Double Dot Datesheet Exam",
-        date=date.today() + timedelta(days=4),
+        date=school_today() + timedelta(days=4),
         max_marks=100.0,
         teacher_id=test_data["teacher_1"].id,
     )

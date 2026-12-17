@@ -20,3 +20,53 @@ fireEvent.click(screen.getByText("Confirm & Save"));
 await waitFor(()=>expect(academicsApi.saveMarks).toHaveBeenCalled());
 expect(academicsApi.saveMarks.mock.calls[0][0].exam_id).toEqual(Number(selected));
 });
+
+it('compares a conflicting save without rebasing or changing the draft', async () => {
+  academicsApi.saveMarks.mockClear().mockRejectedValue({ response: { status: 409 } });
+  render(<MarksEntry />);
+  await screen.findByDisplayValue('61');
+  fireEvent.change(screen.getByDisplayValue('All Types'), { target: { value: 'final' } });
+  const score = await screen.findByDisplayValue('72');
+  fireEvent.change(score, { target: { value: '68' } });
+  const submit = () => {
+    fireEvent.click(screen.getByText('Save Marks'));
+    fireEvent.change(screen.getByPlaceholderText(/Re-evaluation/), { target: { value: 'Check version' } });
+    fireEvent.click(screen.getByText('Confirm & Save'));
+  };
+  submit();
+  const compare = await screen.findByText('Compare with saved records');
+  const read = vi.spyOn(academicsApi, 'getMarksForExam')
+    .mockResolvedValueOnce([{ student_id: 22, score: 81, version: 4 }]);
+  fireEvent.click(compare);
+  await screen.findByText('81 (v4)');
+  expect(screen.getByDisplayValue('68')).toBeInTheDocument();
+  submit();
+  await waitFor(() => expect(academicsApi.saveMarks).toHaveBeenCalledTimes(2));
+  expect(academicsApi.saveMarks.mock.calls[1][0].entries[0].expected_version).toEqual(3);
+  read.mockRestore();
+  academicsApi.saveMarks.mockResolvedValue({ saved_count: 1 });
+});
+
+it('keeps marks unavailable after a failed read or empty filter', async () => {
+  const read = vi.spyOn(academicsApi, 'getMarksForExam').mockRejectedValueOnce(new Error('offline'));
+  render(<MarksEntry />);
+  const reload = await screen.findByText('Reload marks');
+  expect(screen.getByText('Save Marks')).toBeDisabled();
+  fireEvent.click(reload);
+  await screen.findByDisplayValue('61');
+  fireEvent.change(screen.getByDisplayValue('All Types'), { target: { value: 'quiz' } });
+  expect(screen.getByText('Save Marks')).toBeDisabled();
+  expect(screen.queryByDisplayValue('61')).not.toBeInTheDocument();
+  read.mockRestore();
+});
+
+it('retains unsaved marks when a filter change is cancelled', async () => {
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  render(<MarksEntry />);
+  fireEvent.change(await screen.findByDisplayValue('61'), { target: { value: '64' } });
+  fireEvent.change(screen.getByDisplayValue('All Types'), { target: { value: 'final' } });
+  expect(confirm).toHaveBeenCalled();
+  expect(screen.getByLabelText('Exam')).toHaveValue('41');
+  expect(screen.getByDisplayValue('64')).toBeInTheDocument();
+  confirm.mockRestore();
+});

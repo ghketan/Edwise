@@ -9,8 +9,9 @@ import httpx
 from playwright.sync_api import Page, expect
 import pytest
 
-from helpers.auth import auth_headers_for, ui_login, ui_logout
+from helpers.auth import select_marks_exam, auth_headers_for, ui_login, ui_logout
 from helpers.seed_helpers import (
+    fixture_today,
     ADMIN_CREDS,
     CLASS_ID,
     SECTION_A_ID,
@@ -137,10 +138,12 @@ def test_T2_F9_04_expired_access_token_refreshes_cleanly_via_client(
     page, watcher = page_with_watcher
     ui_login(page, frontend_url, *STUDENT_1_CREDS, expected_url_part="/student")
 
-    with watcher.allow_status(401):
+    with watcher.allow_status(401), page.expect_response(
+        lambda r: "/api/v1/auth/refresh" in r.url and r.status == 200
+    ):
         status_ok = page.evaluate(
             """async () => {
-                localStorage.setItem('access_token', 'expired.invalid.jwt');
+                sessionStorage.setItem('access_token', 'expired.invalid.jwt');
                 const { mlApi } = await import('/src/api/ml.js');
                 const res = await mlApi.predictLive({ unit_test_score: 75, attendance_pct: 85 });
                 return Boolean(res && typeof res.active_prediction === 'number');
@@ -184,7 +187,7 @@ def test_T2_F10_01_exam_without_datesheet_hides_or_disables_download(
     teacher_sarah_headers: Dict[str, str],
 ) -> None:
     exam_name = f"No DS Exam {unique_tag()}"
-    create_exam(api_client, teacher_sarah_headers, name=exam_name, exam_date=date.today() + timedelta(days=6))
+    create_exam(api_client, teacher_sarah_headers, name=exam_name, exam_date=fixture_today() + timedelta(days=6))
 
     page, _ = page_with_watcher
     ui_login(page, frontend_url, *STUDENT_1_CREDS, expected_url_part="/student")
@@ -216,7 +219,7 @@ def test_T2_F10_03_past_today_and_one_day_countdown_badges(
     api_client: httpx.Client,
     teacher_sarah_headers: Dict[str, str],
 ) -> None:
-    today = date.today()
+    today = fixture_today()
     n_past = f"Past10 {unique_tag()}"
     n_today = f"Today10 {unique_tag()}"
     n_tom = f"Tom10 {unique_tag()}"
@@ -237,7 +240,7 @@ def test_T2_F10_04_missing_datesheet_on_server_handled_gracefully_on_click(
 ) -> None:
     stack, page, watcher = fresh_isolated_stack
     sarah_h = auth_headers_for(stack.api_client, TEACHER_SARAH_CREDS)
-    exam = create_exam(stack.api_client, sarah_h, name=f"Ghost DS {unique_tag()}", exam_date=date.today() + timedelta(days=2))
+    exam = create_exam(stack.api_client, sarah_h, name=f"Ghost DS {unique_tag()}", exam_date=fixture_today() + timedelta(days=2))
     upload_exam_datesheet(stack.api_client, sarah_h, exam["id"], filename="ghost.pdf")
 
     # Restrict the missing-file fixture to this test's private upload directory.
@@ -264,7 +267,7 @@ def test_T2_F10_05_long_exam_name_mobile_viewport_no_overflow(
     teacher_sarah_headers: Dict[str, str],
 ) -> None:
     long_name = f"Comprehensive Quantitative Reasoning Assessment {unique_tag()} " + ("X" * 70)
-    create_exam(api_client, teacher_sarah_headers, name=long_name, exam_date=date.today() + timedelta(days=2))
+    create_exam(api_client, teacher_sarah_headers, name=long_name, exam_date=fixture_today() + timedelta(days=2))
 
     page, _ = page_with_watcher
     page.set_viewport_size({"width": 375, "height": 812})
@@ -683,7 +686,7 @@ def test_T2_F15_05_what_if_sliders_have_valid_min_max_attributes(
 def test_T2_F16_01_ai_lesson_plan_empty_marks_class_falls_back_gracefully(
     fresh_isolated_stack: Tuple[IsolatedStack, Page, BrowserErrorWatcher],
 ) -> None:
-    stack, page, _ = fresh_isolated_stack
+    stack, page, watcher = fresh_isolated_stack
     admin_h = auth_headers_for(stack.api_client, ADMIN_CREDS)
     cls_info = create_fresh_class_with_section(stack.api_client, admin_h, name="Grade 12 Empty")
     stack.api_client.post(
@@ -702,9 +705,10 @@ def test_T2_F16_01_ai_lesson_plan_empty_marks_class_falls_back_gracefully(
     page.get_by_role("button", name=re.compile(r"AI.*Lesson Plan|Remedial.*Plan", re.I)).first.click()
     sel = page.locator("select").filter(has_text="Grade 12 Empty").first
     sel.select_option(value=str(cls_info["class_id"]))
-    with page.expect_response(lambda r: f"/api/v1/analytics/ai-lesson-plan/{cls_info['class_id']}" in r.url and r.status == 200):
-        page.get_by_role("button", name=re.compile(r"Generate", re.I)).first.click()
-    expect(page.get_by_text("Mathematics", exact=False).first).to_be_visible(timeout=10000)
+    with watcher.allow_status(422):
+        with page.expect_response(lambda r: f"/api/v1/analytics/ai-lesson-plan/{cls_info['class_id']}" in r.url and r.status == 422):
+            page.get_by_role("button", name=re.compile(r"Generate", re.I)).first.click()
+        expect(page.get_by_text("No marks have been recorded", exact=False).first).to_be_visible(timeout=10000)
     assert "nan" not in page.locator("body").inner_text().lower()
 
 
@@ -770,7 +774,8 @@ def test_T2_F17_01_empty_title_or_content_announcement_blocked(
     page, watcher = page_with_watcher
     ui_login(page, frontend_url, *TEACHER_SARAH_CREDS, expected_url_part="/teacher")
 
-    board = page.locator("section, div").filter(has_text=re.compile(r"Notice Board|Announcements", re.I)).last
+    board = page.locator("form").filter(has=page.locator("#notice-priority"))
+    board.locator("#notice-target-class").select_option(label="Grade 10")
     board.get_by_placeholder(re.compile(r"title", re.I)).first.fill("   ")
     board.locator("textarea").first.fill("   ")
     with watcher.allow_status(422):
@@ -811,7 +816,8 @@ def test_T2_F17_03_long_announcement_with_special_chars_escaped(
     page, _ = page_with_watcher
     ui_login(page, frontend_url, *TEACHER_SARAH_CREDS, expected_url_part="/teacher")
 
-    board = page.locator("section, div").filter(has_text=re.compile(r"Notice Board|Announcements", re.I)).last
+    board = page.locator("form").filter(has=page.locator("#notice-priority"))
+    board.locator("#notice-target-class").select_option(label="Grade 10")
     board.get_by_placeholder(re.compile(r"title", re.I)).first.fill(title)
     board.locator("textarea").first.fill("Content with <tag> & quotes 'single' \"double\".")
     with page.expect_response(lambda r: "/api/v1/announcements" in r.url and r.request.method == "POST") as resp_info:
@@ -904,8 +910,7 @@ def test_T2_F18_03_subject_filter_history_shows_empty_and_restores_all(
 ) -> None:
     page, _ = page_with_watcher
     ui_login(page, frontend_url, *TEACHER_SARAH_CREDS, expected_url_part="/teacher")
-    hub = page.locator("section, div").filter(has_text=re.compile(r"Doubt.*Hub|Student Doubts", re.I)).last
-    subj_sel = hub.locator("select").filter(has_text=re.compile(r"History", re.I)).first
+    subj_sel = page.locator("select").filter(has_text="All Subjects")
     subj_sel.select_option(label="History")
     expect(page.get_by_text("quadratic factorisation", exact=False)).not_to_be_visible()
     subj_sel.select_option(index=0)
@@ -982,6 +987,7 @@ def test_T2_F19_02_invalid_csv_score_displays_error_banner(
     page.goto(f"{frontend_url}/teacher/marks", wait_until="domcontentloaded")
 
     csv_panel = page.locator("section, div").filter(has_text=re.compile(r"Bulk.*CSV|CSV.*Upload", re.I)).last
+    select_marks_exam(page, 1)
     csv_panel.locator('input[type="file"]').first.set_input_files(str(bad_csv))
     with watcher.allow_status(400, 422):
         csv_panel.get_by_role("button", name=re.compile(r"Upload|Import", re.I)).first.click()
@@ -1002,6 +1008,7 @@ def test_T2_F19_03_invalid_csv_headers_displays_error_banner(
     page.goto(f"{frontend_url}/teacher/marks", wait_until="domcontentloaded")
 
     csv_panel = page.locator("section, div").filter(has_text=re.compile(r"Bulk.*CSV|CSV.*Upload", re.I)).last
+    select_marks_exam(page, 1)
     csv_panel.locator('input[type="file"]').first.set_input_files(str(bad_csv))
     with watcher.allow_status(400, 422):
         csv_panel.get_by_role("button", name=re.compile(r"Upload|Import", re.I)).first.click()
@@ -1027,6 +1034,7 @@ def test_T2_F19_04_datesheet_upload_png_succeeds(
     page.locator("select").filter(has_text=exam["name"]).first.select_option(value=str(exam["id"]))
     ds_input = page.locator('input[type="file"][accept*="pdf" i]').first
     with page.expect_response(lambda r: f"/api/v1/exams/{exam['id']}/datesheet" in r.url and r.request.method == "POST") as resp_info:
+        expect(ds_input).to_be_enabled()
         ds_input.set_input_files(str(png_path))
         btns = page.get_by_role("button", name=re.compile(r"Upload Datesheet|Attach Datesheet", re.I))
         if btns.count() > 0:
@@ -1037,21 +1045,16 @@ def test_T2_F19_04_datesheet_upload_png_succeeds(
 def test_T2_F19_05_out_of_scope_teacher_csv_rejected_cleanly(
     page_with_watcher: Tuple[Page, BrowserErrorWatcher],
     frontend_url: str,
-    tmp_path: Path,
 ) -> None:
-    csv_path = tmp_path / "alan_unauth.csv"
-    csv_path.write_text("Admission Number,Exam ID,Score\nSTU1001,1,40\n", encoding="utf-8")
-
-    page, watcher = page_with_watcher
+    page, _ = page_with_watcher
     ui_login(page, frontend_url, *TEACHER_ALAN_CREDS, expected_url_part="/teacher")
     page.goto(f"{frontend_url}/teacher/marks", wait_until="domcontentloaded")
 
     csv_panel = page.locator("section, div").filter(has_text=re.compile(r"Bulk.*CSV|CSV.*Upload", re.I)).last
-    csv_panel.locator('input[type="file"]').first.set_input_files(str(csv_path))
-    with watcher.allow_status(403, 404, 422):
-        csv_panel.get_by_role("button", name=re.compile(r"Upload|Import", re.I)).first.click()
-        page.wait_for_timeout(500)
-    expect(page.get_by_text(re.compile(r"error|scope|not found|denied|unauthorized", re.I)).first).to_be_visible(timeout=10000)
+    expect(page.locator("select").filter(has_text="Science")).to_be_visible()
+    expect(csv_panel.locator('input[type="file"]').first).to_be_disabled()
+    expect(page.get_by_label("Exam", exact=True).locator('option[value="1"]')).to_have_count(0)
+    expect(csv_panel.get_by_role("button", name=re.compile(r"Upload|Import", re.I)).first).to_be_disabled()
 
 
 # ---------------------------------------------------------------------------
@@ -1124,6 +1127,7 @@ def test_T2_F20_04_model_metrics_formatted_without_nan_or_undefined(
     ui_login(page, frontend_url, *ADMIN_CREDS, expected_url_part="/admin")
     page.goto(f"{frontend_url}/admin/models", wait_until="domcontentloaded")
 
+    expect(page.locator("main")).to_contain_text(re.compile(r"\d+\.\d+"))
     text = page.locator("main").inner_text()
     assert "nan" not in text.lower() and "undefined" not in text.lower()
     assert re.search(r"\d+\.\d+", text)

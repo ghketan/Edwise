@@ -1,3 +1,4 @@
+import ConflictComparison from '../../components/teacher/ConflictComparison';
 import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { institutionApi } from '../../api/institution';
@@ -7,7 +8,15 @@ import { extractApiError, getLocalDateString, uploadSizeError } from '../../util
 import { Plus, Save, CheckCircle, AlertCircle, Upload, FileText, Download } from 'lucide-react';
 
 export default function MarksEntry() {
-  const { teacherProfile, teacherId, activeSession, isAdmin } = useAuth();
+  const auth = useAuth();
+  const key = JSON.stringify([auth.activeSession?.id, auth.teacherId ?? auth.teacherProfile?.id, auth.isAdmin]);
+  return <MarksEntryForm key={key} auth={auth} />;
+}
+
+// Remount on session or staff changes so pending requests cannot populate a new register.
+function MarksEntryForm({ auth }) {
+  const { teacherProfile, teacherId, activeSession, isAdmin } = auth;
+  const [conflict, setConflict] = useState(null);
   const [scopes, setScopes] = useState([]);
   const [classes, setClasses] = useState([]);
   const [selectedClassId, setSelectedClassId] = useState('');
@@ -65,7 +74,8 @@ export default function MarksEntry() {
   const selectedExamId = activeExam ? String(activeExam.id) : '';
   const selectionKey = JSON.stringify([scopeKey, selectedExamId, marksRefreshTick]);
   const ready = !!activeExam && loadedKey === selectionKey && rosterKey === selectedClassId;
-  const busy = saving || uploadingCsv || uploadingDatesheet || isAuditModalOpen;
+  const [creating, setCreating] = useState(false);
+  const busy = creating || saving || uploadingCsv || uploadingDatesheet || isAuditModalOpen;
   const canDiscard = () => JSON.stringify(marksState) === JSON.stringify(existingMarks)
     || window.confirm('Discard unsaved marks for the current exam?');
 
@@ -147,7 +157,10 @@ export default function MarksEntry() {
       .getClassSubjects(selectedClassId)
       .then((subs) => {
         if (!cancelled) {
-          const list = Array.isArray(subs) ? subs : [];
+          const assigned = new Set(
+            scopes.filter((a) => String(a.class_id) === selectedClassId).map((a) => a.subject_id)
+          );
+          const list = (Array.isArray(subs) ? subs : []).filter((sub) => isAdmin || assigned.has(sub.id));
           setClassSubjects(list);
           if (list.length > 0) {
             setSelectedSubjectId((prev) =>
@@ -174,7 +187,7 @@ export default function MarksEntry() {
     return () => {
       cancelled = true;
     };
-  }, [selectedClassId, scopes]);
+  }, [selectedClassId, scopes, isAdmin]);
 
   // 3. Load exams for selected class and subject
   useEffect(() => {
@@ -225,8 +238,17 @@ export default function MarksEntry() {
     };
   }, [selectedClassId, selectedSubjectId, sessionId]);
 
+  // Never carry a selected upload into another exam, including an empty filter.
+  useEffect(() => {
+    setCsvFile(null);
+    setDatesheetFile(null);
+    if (csvInputRef.current) csvInputRef.current.value = '';
+    if (datesheetInputRef.current) datesheetInputRef.current.value = '';
+  }, [scopeKey, selectedExamId]);
+
   // 3. Load existing marks for selected exam with short debounce to avoid aborted reloads
   useEffect(() => {
+    setConflict(null);
     setLoadedKey(null);
     setExistingMarks({});
     setMarksState({});
@@ -244,17 +266,16 @@ export default function MarksEntry() {
         .getMarksForExam(examIdNum)
         .then((marksList) => {
           if (cancelled) return;
+          if (!Array.isArray(marksList)) throw new Error('Invalid marks response');
           const markMap = {};
-          if (Array.isArray(marksList)) {
-            marksList.forEach((m) => {
-              markMap[m.student_id] = {
-                version: m.version,
-                score: m.score !== null && m.score !== undefined ? String(m.score) : '',
-                is_absent: Boolean(m.is_absent),
-                remarks: m.remarks || '',
-              };
-            });
-          }
+          marksList.forEach((m) => {
+            markMap[m.student_id] = {
+              version: m.version,
+              score: m.score !== null && m.score !== undefined ? String(m.score) : '',
+              is_absent: Boolean(m.is_absent),
+              remarks: m.remarks || '',
+            };
+          });
           setLoadedKey(selectionKey);
           setExistingMarks(markMap);
           setMarksState(markMap);
@@ -311,7 +332,7 @@ export default function MarksEntry() {
 
   const handleCreateExamSubmit = async (e) => {
     e.preventDefault();
-    if (!canDiscard()) return;
+    if (busy || !canDiscard()) return;
     if (!sessionId) {
       setMsg({ text: 'Select an active academic session before creating an exam.', type: 'error' });
       return;
@@ -321,6 +342,7 @@ export default function MarksEntry() {
       return;
     }
 
+    setCreating(true);
     try {
       const created = await academicsApi.createExam({
         session_id: sessionId,
@@ -340,6 +362,8 @@ export default function MarksEntry() {
       setMsg({ text: `Exam "${created.name}" created successfully!`, type: 'success' });
     } catch (err) {
       setMsg({ text: extractApiError(err, 'Failed to create exam.'), type: 'error' });
+    } finally {
+      setCreating(false);
     }
   };
 
@@ -424,6 +448,7 @@ export default function MarksEntry() {
       });
       setMarksRefreshTick(t => t + 1);
     } catch (err) {
+      if (err.response?.status === 409) setConflict({ key: selectionKey, data: payload });
       setMsg({ text: extractApiError(err, 'Failed to save marks.'), type: 'error' });
     } finally {
       setSaving(false);
@@ -514,6 +539,7 @@ export default function MarksEntry() {
         setMarksRefreshTick((t) => t + 1);
       }
     } catch (err) {
+      if (err.response?.status === 409) setConflict({ key: selectionKey, data: { exam_id: activeExam.id } });
       setMsg({ text: extractApiError(err, 'Failed to import CSV marks.'), type: 'error' });
     } finally {
       setUploadingCsv(false);
@@ -534,7 +560,7 @@ export default function MarksEntry() {
           <button
             type="button"
             onClick={() => setShowCreateExam(!showCreateExam)}
-            disabled={!sessionId}
+            disabled={busy || !sessionId}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 transition disabled:opacity-50"
           >
             <Plus className="w-3.5 h-3.5" />
@@ -559,6 +585,9 @@ export default function MarksEntry() {
         </div>
       )}
 
+      {conflict?.key === selectionKey && (
+        <ConflictComparison key={selectionKey} conflict={conflict.data} students={students} />
+      )}
       {msg.text && (
         <div
           className={`p-3 rounded-lg text-xs flex items-center gap-2 ${
@@ -591,7 +620,12 @@ export default function MarksEntry() {
           <select
             value={selectedClassId}
             disabled={busy}
-              onChange={(e) => { if (canDiscard()) setSelectedClassId(e.target.value); }}
+            onChange={(e) => {
+              if (!canDiscard()) return;
+              setClassSubjects([]);
+              setSelectedSubjectId('');
+              setSelectedClassId(e.target.value);
+            }}
             className="mt-1 text-xs font-medium px-3 py-1.5 rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
           >
             {classes.length === 0 && <option value="">No classes available</option>}
@@ -611,7 +645,7 @@ export default function MarksEntry() {
           <select
             value={selectedSubjectId}
             disabled={busy}
-              onChange={(e) => { if (canDiscard()) setSelectedSubjectId(e.target.value); }}
+            onChange={(e) => { if (canDiscard()) setSelectedSubjectId(e.target.value); }}
             className="mt-1 text-xs font-medium px-3 py-1.5 rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
           >
             {classSubjects.length === 0 && <option value="">No subjects in class</option>}
@@ -643,6 +677,7 @@ export default function MarksEntry() {
             </select>
 
             <select
+              aria-label="Exam"
               value={selectedExamId}
               disabled={busy}
               onChange={(e) => { if (canDiscard()) setSelectedExamId(e.target.value); }}
@@ -750,6 +785,7 @@ export default function MarksEntry() {
           <div className="flex items-end">
             <button
               type="submit"
+              disabled={busy || examScope !== scopeKey}
               className="w-full py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs rounded-lg shadow-sm"
             >
               Create Exam
@@ -795,6 +831,7 @@ export default function MarksEntry() {
             <input
               ref={datesheetInputRef}
               type="file"
+              disabled={busy || !ready}
               accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.csv"
               onChange={(e) => {
                 const picked = e.target.files?.[0] || null;
@@ -838,6 +875,7 @@ export default function MarksEntry() {
             <input
               ref={csvInputRef}
               type="file"
+              disabled={busy || !ready}
               accept=".csv,text/csv"
               onChange={(e) => {
                 const picked = e.target.files?.[0] || null;

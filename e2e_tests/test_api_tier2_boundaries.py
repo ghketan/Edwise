@@ -8,6 +8,7 @@ import pytest
 
 from helpers.auth import auth_headers_for
 from helpers.seed_helpers import (
+    fixture_today,
     ADMIN_CREDS,
     CLASS_ID,
     DOUBT_2_ID,
@@ -297,7 +298,7 @@ def test_T2_F3_03_datesheet_rbac_unauth_and_missing_exam(
 def test_T2_F3_04_exam_countdown_past_today_and_future(
     api_client: httpx.Client, teacher_sarah_headers: Dict[str, str]
 ) -> None:
-    today = date.today()
+    today = fixture_today()
     past_ex = create_exam(api_client, teacher_sarah_headers, name=f"Past {unique_tag()}", exam_date=today - timedelta(days=2))
     today_ex = create_exam(api_client, teacher_sarah_headers, name=f"Today {unique_tag()}", exam_date=today)
     fut_ex = create_exam(api_client, teacher_sarah_headers, name=f"Future {unique_tag()}", exam_date=today + timedelta(days=10))

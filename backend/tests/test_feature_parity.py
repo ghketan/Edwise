@@ -1,3 +1,4 @@
+from backend.app.core.config import school_today
 import pytest
 from datetime import datetime, timedelta, timezone
 from backend.app.models.academics import Assignment
@@ -176,14 +177,13 @@ def test_attendance_full_day_vs_single_subject(client, db, test_data):
     - Single-subject attendance updates only that subject
     - Verifies 'entries' payload format
     """
-    from datetime import date
     teacher_token = make_token(test_data["user_teacher_1"], teacher_id=test_data["teacher_1"].id)
     teacher_headers = {"Authorization": f"Bearer {teacher_token}"}
 
     class_id = test_data["class_1"].id
     student_id = test_data["student_1"].id
     session_id = test_data["session"].id
-    today = str(date.today())
+    today = str(school_today())
 
     # 1. Full-day attendance (all subjects)
     full_day_resp = client.put(

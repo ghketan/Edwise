@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Dict, Optional, Tuple
 
 import httpx
-from playwright.sync_api import Page
+from playwright.sync_api import Page, expect
 
 
 def api_login(client: httpx.Client, username: str, password: str) -> dict:
@@ -69,3 +69,7 @@ def ui_logout(page: Page) -> None:
         "() => window.location.pathname.endsWith('/login')",
         timeout=10000,
     )
+
+def select_marks_exam(page: Page, exam_id: int) -> None:
+    page.get_by_label("Exam", exact=True).select_option(value=str(exam_id))
+    expect(page.get_by_role("button", name="Save Marks")).to_be_enabled()

@@ -9,8 +9,9 @@ import httpx
 from playwright.sync_api import Page, expect
 import pytest
 
-from helpers.auth import auth_headers_for, ui_login, ui_logout
+from helpers.auth import select_marks_exam, auth_headers_for, ui_login, ui_logout
 from helpers.seed_helpers import (
+    fixture_today,
     ADMIN_CREDS,
     CLASS_ID,
     SECTION_A_ID,
@@ -60,7 +61,7 @@ def test_T3_01_teacher_uploads_datesheet_student_downloads_with_countdown(
         api_client,
         teacher_sarah_headers,
         name=f"T301 Exam {unique_tag()}",
-        exam_date=date.today() + timedelta(days=7),
+        exam_date=fixture_today() + timedelta(days=7),
     )
     pdf_bytes = b"%PDF-1.4 T3_01 cross feature datesheet\n%%EOF"
     pdf_path = tmp_path / "t301.pdf"
@@ -73,6 +74,7 @@ def test_T3_01_teacher_uploads_datesheet_student_downloads_with_countdown(
 
     ds_input = page.locator('input[type="file"][accept*="pdf" i]').first
     with page.expect_response(lambda r: f"/api/v1/exams/{exam['id']}/datesheet" in r.url and r.status == 200):
+        expect(ds_input).to_be_enabled()
         ds_input.set_input_files(str(pdf_path))
         btns = page.get_by_role("button", name=re.compile(r"Upload Datesheet|Attach Datesheet", re.I))
         if btns.count() > 0:
@@ -102,19 +104,19 @@ def test_T3_02_teacher_creates_and_deletes_notice_reflected_on_student_board(
 
     page, _ = page_with_watcher
     ui_login(page, frontend_url, *TEACHER_SARAH_CREDS, expected_url_part="/teacher")
-    board = page.locator("section").filter(has_text=re.compile(r"Notice Board|Announcements", re.I)).first
+    board = page.locator("form").filter(has=page.locator("#notice-priority"))
+    board.locator("#notice-target-class").select_option(label="Grade 10")
 
     board.get_by_placeholder(re.compile(r"title", re.I)).first.fill(high_title)
     board.locator("textarea").first.fill("High priority body")
     board.locator("select").filter(has_text=re.compile(r"Normal|High", re.I)).first.select_option("High")
-    board.locator("select").filter(has_text=re.compile(r"Grade 10", re.I)).first.select_option(label="Grade 10")
     with page.expect_response(lambda r: "/api/v1/announcements" in r.url and r.status == 200):
         board.get_by_role("button", name=re.compile(r"Post|Create|Publish|Add", re.I)).first.click()
 
     board.get_by_placeholder(re.compile(r"title", re.I)).first.fill(norm_title)
     board.locator("textarea").first.fill("Normal priority body")
     board.locator("select").filter(has_text=re.compile(r"Normal|High", re.I)).first.select_option("Normal")
-    board.locator("select").filter(has_text=re.compile(r"All Classes", re.I)).first.select_option(label="All Classes")
+    board.locator("#notice-target-class").select_option(label="Grade 10")
     with page.expect_response(lambda r: "/api/v1/announcements" in r.url and r.status == 200):
         board.get_by_role("button", name=re.compile(r"Post|Create|Publish|Add", re.I)).first.click()
 
@@ -176,14 +178,15 @@ def test_T3_04_bulk_csv_marks_updates_student_dashboard_and_badges(
 ) -> None:
     stack, page, _ = fresh_isolated_stack
     csv_path = tmp_path / "t304.csv"
-    csv_path.write_text("Admission Number,Exam ID,Score\nSTU1001,1,50\nSTU1001,2,100\n", encoding="utf-8")
-
     ui_login(page, stack.frontend_url, *TEACHER_SARAH_CREDS, expected_url_part="/teacher")
     page.goto(f"{stack.frontend_url}/teacher/marks", wait_until="domcontentloaded")
-    csv_panel = page.locator("section, div").filter(has_text=re.compile(r"Bulk.*CSV|CSV.*Upload", re.I)).last
-    csv_panel.locator('input[type="file"]').first.set_input_files(str(csv_path))
-    with page.expect_response(lambda r: "/api/v1/marks/upload-csv" in r.url and r.status == 200):
-        csv_panel.get_by_role("button", name=re.compile(r"Upload|Import", re.I)).first.click()
+    for exam_id, score in [(1, 50), (2, 100)]:
+        select_marks_exam(page, exam_id)
+        csv_path.write_text(f"Admission Number,Exam ID,Score\nSTU1001,{exam_id},{score}\n", encoding="utf-8")
+        csv_panel = page.locator("section, div").filter(has_text=re.compile(r"Bulk.*CSV|CSV.*Upload", re.I)).last
+        csv_panel.locator('input[type="file"]').first.set_input_files(str(csv_path))
+        with page.expect_response(lambda r: "/api/v1/marks/upload-csv" in r.url and r.status == 200):
+            csv_panel.get_by_role("button", name=re.compile(r"Upload|Import", re.I)).first.click()
 
     ui_logout(page)
     with page.expect_response(lambda r: f"/api/v1/analytics/student-badges/{STUDENT_1_ID}" in r.url and r.status == 200) as b_resp:
@@ -331,7 +334,7 @@ def test_T3_09_same_day_exam_png_datesheet_upload_and_student_download(
     teacher_sarah_headers: Dict[str, str],
     tmp_path: Path,
 ) -> None:
-    exam = create_exam(api_client, teacher_sarah_headers, name=f"T309 Today PNG {unique_tag()}", exam_date=date.today())
+    exam = create_exam(api_client, teacher_sarah_headers, name=f"T309 Today PNG {unique_tag()}", exam_date=fixture_today())
     png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00"
     png_path = tmp_path / "today_sheet.png"
     png_path.write_bytes(png_bytes)
@@ -342,6 +345,7 @@ def test_T3_09_same_day_exam_png_datesheet_upload_and_student_download(
     page.locator("select").filter(has_text=exam["name"]).first.select_option(value=str(exam["id"]))
     ds_input = page.locator('input[type="file"][accept*="pdf" i]').first
     with page.expect_response(lambda r: f"/api/v1/exams/{exam['id']}/datesheet" in r.url and r.status == 200):
+        expect(ds_input).to_be_enabled()
         ds_input.set_input_files(str(png_path))
         btns = page.get_by_role("button", name=re.compile(r"Upload Datesheet|Attach Datesheet", re.I))
         if btns.count() > 0:
@@ -395,6 +399,7 @@ def test_T3_11_csv_low_science_scores_drive_ai_lesson_plan_focus_subject(
 
     ui_login(page, stack.frontend_url, *TEACHER_ALAN_CREDS, expected_url_part="/teacher")
     page.goto(f"{stack.frontend_url}/teacher/marks", wait_until="domcontentloaded")
+    select_marks_exam(page, sci_exam["id"])
     csv_panel = page.locator("section, div").filter(has_text=re.compile(r"Bulk.*CSV|CSV.*Upload", re.I)).last
     csv_panel.locator('input[type="file"]').first.set_input_files(str(csv_path))
     with page.expect_response(lambda r: "/api/v1/marks/upload-csv" in r.url and r.status == 200):
@@ -424,6 +429,7 @@ def test_T3_12_teacher_navigates_marks_csv_to_analytics_reflects_scores(
     ui_login(page, stack.frontend_url, *TEACHER_SARAH_CREDS, expected_url_part="/teacher")
     page.locator('aside nav a[href="/teacher/marks"]').click()
     page.wait_for_url("**/teacher/marks**", wait_until="commit", timeout=10000)
+    select_marks_exam(page, exam["id"])
     csv_panel = page.locator("section, div").filter(has_text=re.compile(r"Bulk.*CSV|CSV.*Upload", re.I)).last
     csv_panel.locator('input[type="file"]').first.set_input_files(str(csv_path))
     with page.expect_response(lambda r: "/api/v1/marks/upload-csv" in r.url and r.status == 200):
@@ -634,8 +640,10 @@ def test_T3_21_what_if_simulator_survives_token_refresh_and_updates(
     sliders = page.locator('input[type="range"]')
     _set_range_slider(sliders.nth(0), 85)
 
-    with watcher.allow_status(401):
-        page.evaluate("() => localStorage.setItem('access_token', 'expired.token.value')")
+    with watcher.allow_status(401), page.expect_response(
+        lambda r: "/api/v1/auth/refresh" in r.url and r.status == 200
+    ):
+        page.evaluate("() => sessionStorage.setItem('access_token', 'expired.token.value')")
         with page.expect_response(lambda r: "/api/v1/ml/predict-live" in r.url and r.status == 200, timeout=15000) as r_info:
             _set_range_slider(sliders.nth(1), 90)
     assert r_info.value.json()["active_prediction"] >= 0

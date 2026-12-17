@@ -20,6 +20,11 @@ groups:
         for: 5m
         labels: { severity: warning }
         annotations: { summary: "Edwise p95 response time above three seconds" }
+      - alert: EdwisePoolWait
+        expr: histogram_quantile(0.95, sum by (le) (rate(edwise_pool_acquire_seconds_bucket[5m]))) > 1
+        for: 3m
+        labels: { severity: warning }
+        annotations: { summary: "Edwise p95 database connection acquisition above one second" }
       - alert: EdwiseDatabasePoolPressure
         expr: edwise_connections_in_use / edwise_connection_limit > 0.85
         for: 3m

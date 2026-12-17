@@ -2,7 +2,20 @@ import time
 from sqlalchemy import create_engine, event
 from sqlalchemy.exc import DisconnectionError
 from sqlalchemy.orm import declarative_base, sessionmaker
+from sqlalchemy.pool import QueuePool
+from prometheus_client import CollectorRegistry, Histogram
 from backend.app.core.config import settings
+
+REGISTRY = CollectorRegistry()
+POOL_ACQUIRE = Histogram("edwise_pool_acquire_seconds", "Pool wait including connection setup and validation",
+                         registry=REGISTRY)
+
+
+class TimedQueuePool(QueuePool):
+    def connect(self):
+        with POOL_ACQUIRE.time():
+            return super().connect()
+
 
 # Re-verify a pooled PostgreSQL connection only if it has been idle longer than
 # this many seconds. Avoids adding a synchronous SELECT 1 WAN round-trip to every
@@ -20,6 +33,7 @@ else:
     # Production PostgreSQL pool tuning: TCP keepalives + recycle before Neon's 5m idle timeout
     engine = create_engine(
         settings.DATABASE_URL,
+        poolclass=TimedQueuePool,
         pool_size=settings.DB_POOL_SIZE,
         max_overflow=settings.DB_MAX_OVERFLOW,
         pool_timeout=3,

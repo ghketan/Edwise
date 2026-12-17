@@ -1,4 +1,4 @@
-from datetime import date
+from backend.app.core.config import school_today
 import pytest
 from backend.tests.conftest import make_token
 
@@ -68,7 +68,7 @@ def test_teacher_scope_unassigned_class_rejected(client, test_data):
         "session_id": test_data["session"].id,
         "class_id": test_data["class_1"].id,
         "subject_id": test_data["subj_math"].id,
-        "date": date.today().isoformat(),
+        "date": school_today().isoformat(),
         "entries": [{"student_id": test_data["student_1"].id, "status": "present"}]
     }, headers=headers)
     assert resp.status_code == 404
@@ -85,7 +85,7 @@ def test_assigned_teacher_allowed(client, test_data):
         "session_id": test_data["session"].id,
         "class_id": test_data["class_1"].id,
         "subject_id": test_data["subj_math"].id,
-        "date": date.today().isoformat(),
+        "date": school_today().isoformat(),
         "entries": [{"student_id": test_data["student_1"].id, "status": "present"}]
     }, headers=headers)
     assert resp.status_code == 200

@@ -119,10 +119,9 @@ def _adoption_revision(engine, head):
     raise RuntimeError("Legacy schema differs from reviewed revisions. Stop and reconcile before stamping.")
 
 
-def run_migrations(engine: Engine) -> Optional[str]:
+def run_migrations(engine: Engine) -> str:
     """
-    Bring the database behind `engine` to the latest revision. Returns a short status string for the log, or
-    None when no migration files exist yet (the caller then keeps the legacy create_all() path).
+    Upgrade a verified schema and return the outcome. Missing revisions stop startup.
     """
     cfg = make_config(engine.url.render_as_string(hide_password=False))
     script = ScriptDirectory.from_config(cfg)
@@ -173,8 +172,7 @@ def run_migrations(engine: Engine) -> Optional[str]:
 
 def migrate_database(engine: Engine) -> Optional[str]:
     """
-    Called by application start-up. None means "migrations are not in use" (flag off, or no revision files yet):
-    the caller then falls back to Base.metadata.create_all() + ensure_schema_upgrades().
+    School startup always migrates. Development and demo can opt into migrations.
     """
     flag = getattr(settings, "MIGRATE_ON_START", None)
     if flag is None:

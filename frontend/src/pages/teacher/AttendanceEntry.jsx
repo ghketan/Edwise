@@ -1,3 +1,4 @@
+import ConflictComparison from '../../components/teacher/ConflictComparison';
 import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { institutionApi } from '../../api/institution';
@@ -16,7 +17,15 @@ import {
 } from 'lucide-react';
 
 export default function AttendanceEntry() {
-  const { teacherProfile, teacherId, activeSession, sessionStatus, isAdmin } = useAuth();
+  const auth = useAuth();
+  const key = JSON.stringify([auth.activeSession?.id, auth.teacherId ?? auth.teacherProfile?.id, auth.isAdmin]);
+  return <AttendanceEntryForm key={key} auth={auth} />;
+}
+
+// Remount on session or staff changes so pending requests cannot populate a new register.
+function AttendanceEntryForm({ auth }) {
+  const { teacherProfile, teacherId, activeSession, sessionStatus, isAdmin } = auth;
+  const [conflict, setConflict] = useState(null);
   const [scopes, setScopes] = useState([]);
   const [classes, setClasses] = useState([]);
   const [selectedClassId, setSelectedClassId] = useState('');
@@ -148,6 +157,7 @@ export default function AttendanceEntry() {
     const requestSelectionKey = selectionKey;
 
     setLoadedSelectionKey(null);
+    setConflict(null);
     setChanged({});
     setNoteChanges({});
     setBulk(false);
@@ -303,6 +313,13 @@ export default function AttendanceEntry() {
       }
     } catch (err) {
       if (latestSelectionKeyRef.current === saveSelectionKey) {
+        if (err.response?.status === 409) {
+          setConflict({ key: selectionKey, data: {
+            params: { session_id: sessionId, class_id: Number(selectedClassId), date,
+              ...(selectedSubjectId !== 'all' ? { subject_id: Number(selectedSubjectId) } : {}) },
+            entries: entryList,
+          } });
+        }
         setError(extractApiError(err, 'Failed to save attendance.'));
       }
     } finally {
@@ -356,6 +373,9 @@ export default function AttendanceEntry() {
         </div>
       )}
 
+      {conflict?.key === selectionKey && (
+        <ConflictComparison key={selectionKey} conflict={conflict.data} students={students} subjects={classSubjects} />
+      )}
       {error && (
         <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center gap-2">
           <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
@@ -375,6 +395,7 @@ export default function AttendanceEntry() {
               <Layers className="w-3.5 h-3.5 text-indigo-600" /> Class / Grade
             </label>
             <select
+              disabled={saving}
               value={selectedClassId}
               onChange={(e) => { setSelectedClassId(e.target.value); setSelectedSubjectId('all'); }}
               className="mt-1 text-xs font-medium px-3 py-1.5 rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
@@ -394,6 +415,7 @@ export default function AttendanceEntry() {
               <BookOpen className="w-3.5 h-3.5 text-indigo-600" /> Subject Scope
             </label>
             <select
+              disabled={saving}
               value={selectedSubjectId}
               onChange={(e) => setSelectedSubjectId(e.target.value)}
               className="mt-1 text-xs font-medium px-3 py-1.5 rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
@@ -412,6 +434,7 @@ export default function AttendanceEntry() {
             <label className="block text-[11px] font-semibold text-slate-500 uppercase">Date</label>
             <input
               type="date"
+              disabled={saving}
               value={date}
               onChange={(e) => setDate(e.target.value)}
               className="mt-1 text-xs font-medium px-3 py-1.5 rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
@@ -440,7 +463,7 @@ export default function AttendanceEntry() {
           <button
             type="button"
             onClick={() => handleMarkAll('present')}
-            disabled={!isSelectionLoaded || students.length === 0}
+            disabled={saving || !isSelectionLoaded || students.length === 0}
             className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition disabled:opacity-50"
           >
             <UserCheck className="w-3.5 h-3.5" /> All Present
@@ -448,7 +471,7 @@ export default function AttendanceEntry() {
           <button
             type="button"
             onClick={() => handleMarkAll('absent')}
-            disabled={!isSelectionLoaded || students.length === 0}
+            disabled={saving || !isSelectionLoaded || students.length === 0}
             className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg border border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100 transition disabled:opacity-50"
           >
             <UserX className="w-3.5 h-3.5" /> All Absent
@@ -515,7 +538,7 @@ export default function AttendanceEntry() {
                           {currentStatus === 'mixed' && <span>Mixed</span>}
                           {['present', 'absent', 'late', 'excused'].map((st) => (
                             <button
-                              disabled={!isSelectionLoaded}
+                              disabled={saving || !isSelectionLoaded}
                               key={st}
                               type="button"
                               onClick={() => handleStatusChange(student.id, st)}
@@ -539,7 +562,7 @@ export default function AttendanceEntry() {
                       <td className="py-2.5 px-4">
                         <input
                           type="text"
-                          disabled={!isSelectionLoaded || !currentStatus || currentStatus === 'mixed'}
+                          disabled={saving || !isSelectionLoaded || !currentStatus || currentStatus === 'mixed'}
                           value={notes[student.id] || ''}
                           onChange={(e) => {
                             const val = e.target.value;

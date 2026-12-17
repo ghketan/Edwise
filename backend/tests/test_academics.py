@@ -1,4 +1,5 @@
-from datetime import date, datetime, timedelta, timezone
+from backend.app.core.config import school_today
+from datetime import datetime, timedelta, timezone
 import pytest
 from backend.app.models.audit import AuditLog
 from backend.tests.conftest import make_token
@@ -16,7 +17,7 @@ def test_attendance_idempotency_and_audit(client, db, test_data):
         "session_id": test_data["session"].id,
         "class_id": test_data["class_1"].id,
         "subject_id": test_data["subj_math"].id,
-        "date": date.today().isoformat(),
+        "date": school_today().isoformat(),
         "entries": [
             {"student_id": test_data["student_1"].id, "status": "present", "notes": "On time"},
             {"student_id": test_data["student_2"].id, "status": "absent", "notes": "Sick"}
@@ -207,7 +208,7 @@ def test_attendance_and_marks_non_enrolled_student_rejected(client, test_data):
         "session_id": test_data["session"].id,
         "class_id": test_data["class_2"].id,
         "subject_id": test_data["subj_math"].id,
-        "date": date.today().isoformat(),
+        "date": school_today().isoformat(),
         "entries": [{"student_id": test_data["student_1"].id, "status": "present"}]
     }, headers=headers)
     assert resp.status_code == 422

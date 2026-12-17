@@ -20,7 +20,8 @@ export default function Login() {
   // Claim Roster State
   const [admissionNumber, setAdmissionNumber] = useState('');
   const [claimCode, setClaimCode] = useState('');
-  const [classId, setClassId] = useState('1');
+  const [classId, setClassId] = useState('');
+  const [classLoadFailed, setClassLoadFailed] = useState(false);
   const [regPassword, setRegPassword] = useState('');
   const [showRegPassword, setShowRegPassword] = useState(false);
   const [contactEmail, setContactEmail] = useState('');
@@ -50,17 +51,21 @@ export default function Login() {
 
   // Load classes for roster claim dropdown only when claiming roster
   useEffect(() => {
-    if (!isLoginTab && classes.length === 0) {
-      institutionApi
-        .getClasses()
-        .then((cls) => {
-          if (Array.isArray(cls) && cls.length > 0) {
-            setClasses(cls);
-            setClassId(String(cls[0].id));
-          }
-        })
-        .catch(() => {});
-    }
+    if (isLoginTab || classes.length) return;
+    let cancelled = false;
+    setClassLoadFailed(false);
+    institutionApi.getClasses()
+      .then((cls) => {
+        if (cancelled) return;
+        if (!Array.isArray(cls) || !cls.length) {
+          setClassLoadFailed(true);
+          return;
+        }
+        setClasses(cls);
+        setClassId(String(cls[0].id));
+      })
+      .catch(() => { if (!cancelled) setClassLoadFailed(true); });
+    return () => { cancelled = true; };
   }, [isLoginTab, classes.length]);
 
   // Quick Demo Profiles: only compiled into demo builds (VITE_SHOW_DEMO=true) and local development.
@@ -1038,7 +1043,7 @@ export default function Login() {
                 </div>
 
                 {/* Class / Grade Selector */}
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid gap-2.5">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1" htmlFor="grade-level">
                       Enrolled Grade / Class <span className="text-rose-500">*</span>
@@ -1056,28 +1061,8 @@ export default function Login() {
                           </option>
                         ))
                       ) : (
-                        <>
-                          <option value="1">Grade 10 (Secondary)</option>
-                          <option value="2">Grade 11 (Sr Secondary)</option>
-                          <option value="3">Grade 12 (Sr Secondary)</option>
-                          <option value="4">Grade 9 (Foundational)</option>
-                        </>
+                        <option value="">{classLoadFailed ? 'Classes unavailable. Reopen this tab to retry.' : 'Loading classes…'}</option>
                       )}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1" htmlFor="section-id">
-                      Section / Cohort <span className="text-rose-500">*</span>
-                    </label>
-                    <select
-                      id="section-id"
-                      className="w-full h-11 px-3 text-xs sm:text-sm rounded-xl border border-slate-200 bg-white/95 text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all"
-                    >
-                      <option value="A">Section 10-A (Alpha)</option>
-                      <option value="B">Section 10-B (Beta)</option>
-                      <option value="C">Section 10-C (Gamma)</option>
-                      <option value="D">Section 10-D (Delta)</option>
                     </select>
                   </div>
                 </div>
@@ -1085,13 +1070,12 @@ export default function Login() {
                 {/* Student Contact Email */}
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1" htmlFor="claim-contact">
-                    Registered Student / Parent Email <span className="text-rose-500">*</span>
+                    Student or parent email (optional)
                   </label>
                   <input
                     id="claim-contact"
                     name="claim-contact"
                     type="email"
-                    required
                     value={contactEmail}
                     onChange={(e) => setContactEmail(e.target.value)}
                     placeholder="alex.rivers@student.edwise.edu"
@@ -1147,7 +1131,7 @@ export default function Login() {
                   type="submit"
                   name="Claim Student Record"
                   aria-label="Claim Student Record"
-                  disabled={loading}
+                  disabled={loading || !classId}
                   className="w-full h-11 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-600 hover:to-indigo-700 text-white font-semibold text-sm shadow-md shadow-indigo-500/25 active:scale-[0.99] transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                 >
                   <span>{loading ? 'Submitting...' : 'Submit Verification Claim'}</span>
