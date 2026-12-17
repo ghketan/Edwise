@@ -28,6 +28,14 @@ services:
         condition: service_healthy
     environment:
       ENVIRONMENT: production
+      MIGRATE_ON_START: "true"
+      RATE_LIMIT_BACKEND: database
+      SCHOOL_TIMEZONE: ${SCHOOL_TIMEZONE:-UTC}
+      SCHOOL_NAME: ${SCHOOL_NAME:-}
+      PRIVACY_CONTACT: ${PRIVACY_CONTACT:-}
+      PRIVACY_NOTICE_URL: ${PRIVACY_NOTICE_URL:-}
+      MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:-}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
       # Pass raw Postgres components so the backend's URL builder percent-encodes reserved password characters.
       POSTGRES_HOST: db
       POSTGRES_PORT: "5432"
@@ -45,11 +53,15 @@ services:
   frontend:
     build:
       context: ./frontend
+      args:
+        VITE_SCHOOL_TIMEZONE: ${SCHOOL_TIMEZONE:-UTC}
+        VITE_SHOW_DEMO: ${DEMO_MODE:-false}
       dockerfile: Dockerfile
     container_name: edwise_frontend
     restart: unless-stopped
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     ports:
       - "3000:8080"
 

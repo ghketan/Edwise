@@ -1,8 +1,5 @@
 """
-Migration tests. They SKIP until a baseline revision exists in backend/migrations/versions (generate it as described in
-docs/MIGRATIONS.md); from then on they guard the two promises that matter:
-  1. the migrations build exactly the schema the models describe (a model change without a migration fails CI);
-  2. a database created before Alembic is adopted in place, not recreated.
+Validate the committed migration chain and adoption of unversioned data.
 Run:  python -m pytest tests/test_migrations.py -q   (needs alembic and the backend requirements installed)
 """
 import os
@@ -25,7 +22,7 @@ from backend.app.core.migrations import autogenerate_filter, load_all_models, ma
 @pytest.fixture(autouse=True)
 def _needs_baseline():
     if not ScriptDirectory.from_config(make_config()).get_heads():
-        pytest.skip("no baseline migration generated yet (see docs/MIGRATIONS.md)")
+        pytest.fail("missing migration baseline")
 
 
 def _current_revision(engine):
@@ -65,4 +62,28 @@ def test_running_twice_is_harmless(tmp_path):
     run_migrations(engine)
     second = run_migrations(engine)
     assert second and "already at" in second
+    engine.dispose()
+
+def test_never_stamp_an_incomplete_database(tmp_path):
+    load_all_models()
+    engine = create_engine(f"sqlite:///{tmp_path / 'incomplete.db'}")
+    Base.metadata.create_all(engine, tables=[t for t in Base.metadata.sorted_tables if t.name != "refresh_sessions"])
+    with pytest.raises(RuntimeError, match="Legacy schema"):
+        run_migrations(engine)
+    assert _current_revision(engine) is None
+    engine.dispose()
+
+
+def test_previous_schema_preserves_existing_data(tmp_path):
+    from alembic import command
+    from sqlalchemy import text
+    engine = create_engine(f"sqlite:///{tmp_path / 'old.db'}")
+    command.upgrade(make_config(str(engine.url)), "0001")
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO users(username,hashed_password,role,is_active,is_verified) "
+                          "VALUES ('fixture','unused','TEACHER',true,true)"))
+        conn.execute(text("DROP TABLE alembic_version"))
+    run_migrations(engine)
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT username, mfa_secret FROM users")).one() == ("fixture", None)
     engine.dispose()

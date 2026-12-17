@@ -2,10 +2,7 @@
 Database migrations with Alembic (see docs/MIGRATIONS.md).
 
 Adoption is deliberately gradual:
-  * MIGRATE_ON_START is OFF by default, and does nothing until a baseline revision exists in backend/migrations/versions.
-    While it is off (or no revision exists) the application keeps using create_all() + core/schema_upgrades.py.
-  * When it is on, start-up brings the database to the latest revision. A database that was created before Alembic
-    existed (tables present, no alembic_version) is adopted by stamping it at the baseline instead of re-creating anything.
+School deployments require a reviewed revision. Only verified legacy schemas may be adopted.
 """
 import importlib
 import os
@@ -14,6 +11,8 @@ from contextlib import contextmanager
 from typing import Optional, Set
 
 from alembic import command
+from alembic.autogenerate import compare_metadata
+from backend.app.core.database import Base
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
@@ -22,7 +21,7 @@ from sqlalchemy.engine import Engine
 
 from backend.app.core.config import settings
 from backend.app.core.logging import logger
-from backend.app.core.schema_upgrades import ensure_schema_upgrades
+from backend.app.core.schema_upgrades import ensure_indexes
 
 # backend/app/core/migrations.py -> backend/migrations
 MIGRATIONS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "migrations")
@@ -53,6 +52,8 @@ def autogenerate_filter(obj, name, type_, reflected, compare_to) -> bool:
     Shared by migrations/env.py and the tests: indexes created by the start-up helper are not declared on the models,
     so they must not be reported as unexpected by autogenerate / `alembic check` / the drift test.
     """
+    if type_ == "table" and name == "rate_limit_events":
+        return False
     if type_ == "index" and reflected and name in managed_elsewhere_index_names():
         return False
     return True
@@ -83,6 +84,41 @@ def _migration_lock(engine: Engine):
             connection.close()
 
 
+def schema_differences(engine):
+    load_all_models()
+    with engine.connect() as connection:
+        context = MigrationContext.configure(connection, opts={
+            "include_object": autogenerate_filter, "compare_type": True,
+        })
+        differences = compare_metadata(context, Base.metadata)
+        inspector = inspect(connection)
+        tables = set(inspector.get_table_names())
+        for name, table in Base.metadata.tables.items():
+            if name not in tables:
+                continue
+            if inspector.get_pk_constraint(name)["constrained_columns"] != list(table.primary_key.columns.keys()):
+                differences.append(("primary_key", name))
+            checks = {c["name"] for c in inspector.get_check_constraints(name)}
+            for constraint in table.constraints:
+                if constraint.__class__.__name__ == "CheckConstraint" and constraint.name not in checks:
+                    differences.append(("missing_check", name, constraint.name))
+    return differences
+
+
+def _adoption_revision(engine, head):
+    # Only two unversioned layouts are supported. Never infer an arbitrary revision from a marker.
+    differences = schema_differences(engine)
+    if not differences:
+        return head
+    additions = {("users", "mfa_secret"), ("users", "mfa_counter"),
+                 ("attendance_records", "version"), ("marks", "version")}
+    if head == "0002" and len(differences) == len(additions) and all(
+        d[0] == "add_column" for d in differences
+    ) and {(d[2], d[3].name) for d in differences} == additions:
+        return "0001"
+    raise RuntimeError("Legacy schema differs from reviewed revisions. Stop and reconcile before stamping.")
+
+
 def run_migrations(engine: Engine) -> Optional[str]:
     """
     Bring the database behind `engine` to the latest revision. Returns a short status string for the log, or
@@ -92,21 +128,21 @@ def run_migrations(engine: Engine) -> Optional[str]:
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
     if not heads:
-        return None
+        raise RuntimeError("Missing database revision")
     if len(heads) > 1:
         raise RuntimeError(f"Several migration heads exist ({', '.join(heads)}); merge them with `alembic merge`.")
     head = heads[0]
-    baseline = script.get_bases()[0]
 
     with _migration_lock(engine):
         with engine.connect() as connection:
             current = MigrationContext.configure(connection).get_current_revision()
-            has_app_tables = _APP_MARKER_TABLE in set(inspect(connection).get_table_names())
+            tables = set(inspect(connection).get_table_names()) - {"alembic_version", "rate_limit_events"}
+            has_app_tables = _APP_MARKER_TABLE in tables
+            if tables and not has_app_tables:
+                raise RuntimeError("Unexpected partial database. Refusing to create tables.")
 
         if current is None and has_app_tables:
-            # Created by the pre-Alembic start-up code: make sure it has every column/index that code adds, then
-            # record it as being at the baseline. Nothing is re-created and no data is touched.
-            ensure_schema_upgrades(engine)
+            baseline = _adoption_revision(engine, head)
             command.stamp(cfg, baseline)
             current = baseline
             action = f"adopted the existing database at baseline {baseline}"
@@ -128,8 +164,9 @@ def run_migrations(engine: Engine) -> Optional[str]:
             command.upgrade(cfg, "head")
             result = (action + "; " if action else "") + f"upgraded {current or 'empty database'} -> {head}"
 
-    # Indexes are still created by the start-up helper (idempotent); move them into a migration when convenient.
-    ensure_schema_upgrades(engine)
+        if schema_differences(engine):
+            raise RuntimeError("Database schema does not match current application models")
+        ensure_indexes(engine)
     logger.info(f"Database migrations: {result}")
     return result
 
@@ -142,6 +179,6 @@ def migrate_database(engine: Engine) -> Optional[str]:
     flag = getattr(settings, "MIGRATE_ON_START", None)
     if flag is None:
         flag = os.environ.get("MIGRATE_ON_START", "").strip().lower() in ("1", "true", "yes")
-    if not flag:
+    if not flag and not settings.school_mode:
         return None
     return run_migrations(engine)

@@ -80,6 +80,10 @@ def get_current_user(
     if token_version != (user.token_version or 0):
         raise UnauthorizedError("Session expired. Please sign in again.")
 
+    if settings.school_mode and user.role != UserRole.STUDENT and (
+        not user.mfa_secret or payload.get("staff_mfa") is not True
+    ):
+        raise UnauthorizedError("Staff sign-in required")
     if user.must_change_password and not request.url.path.endswith(PASSWORD_CHANGE_EXEMPT_SUFFIXES):
         raise ForbiddenError("password_change_required")
 

@@ -11,6 +11,10 @@ from backend.app.core.logging import logger
 
 # (table, column, column definition for the postgres dialect, definition for other dialects)
 _COLUMN_UPGRADES = [
+    ("marks", "version", "INTEGER NOT NULL DEFAULT 1", "INTEGER NOT NULL DEFAULT 1"),
+    ("attendance_records", "version", "INTEGER NOT NULL DEFAULT 1", "INTEGER NOT NULL DEFAULT 1"),
+    ("users", "mfa_secret", "VARCHAR(255)", "VARCHAR(255)"),
+    ("users", "mfa_counter", "INTEGER", "INTEGER"),
     ("submissions", "attachment_url", "VARCHAR(500)", "VARCHAR(500)"),
     ("exams", "time_slot", "VARCHAR(50) DEFAULT '09:00 AM - 12:00 PM'", "VARCHAR(50) DEFAULT '09:00 AM - 12:00 PM'"),
     ("exams", "datesheet_filename", "VARCHAR(255)", "VARCHAR(255)"),

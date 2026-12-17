@@ -1,4 +1,4 @@
-FROM node:20-alpine AS build
+FROM node:24-alpine AS build
 WORKDIR /app
 # Reproducible install from the lockfile
 COPY package.json package-lock.json ./
@@ -6,7 +6,9 @@ RUN npm ci
 COPY . .
 # Leave /api/v1 for the bundled nginx proxy; pass --build-arg VITE_API_URL=https://... for a separate API host.
 ARG VITE_API_URL=/api/v1
-ENV VITE_API_URL=$VITE_API_URL
+ARG VITE_SCHOOL_TIMEZONE=UTC
+ARG VITE_SHOW_DEMO=false
+ENV VITE_API_URL=$VITE_API_URL VITE_SCHOOL_TIMEZONE=$VITE_SCHOOL_TIMEZONE VITE_SHOW_DEMO=$VITE_SHOW_DEMO
 RUN npm run build
 
 # Unprivileged nginx (listens on 8080, runs as a non-root user)

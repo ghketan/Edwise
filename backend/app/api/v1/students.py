@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from backend.app.api.deps import check_student_scope, get_current_user, get_db, require_teacher_or_admin
+from backend.app.core.config import settings
 from backend.app.core.exceptions import NotFoundError
 from backend.app.models.institution import Student
 from backend.app.models.user import User, UserRole
@@ -44,4 +45,6 @@ def api_get_estimate_direct(
     Contract API-003, C-02: Teacher with scope over the student's class, or Administrator.
     """
     check_student_scope(db=db, user=current_user, student_id=student_id, session_id=session_id)
+    if not settings.predictions_enabled:
+        raise NotFoundError()
     return get_student_prediction(db=db, student_id=student_id, session_id=session_id)

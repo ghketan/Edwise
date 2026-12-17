@@ -4,6 +4,7 @@ from datetime import date, timedelta
 import json
 import re
 import subprocess
+import os
 from pathlib import Path
 from typing import Dict, Tuple
 
@@ -58,10 +59,11 @@ def test_T1_F9_01_frontend_build_and_doubts_api_client(
     frontend_url: str,
 ) -> None:
     build = subprocess.run(
-        ["npm.cmd", "run", "build"],
+        ["npm.cmd" if os.name == "nt" else "npm", "run", "build"],
         cwd=str(FRONTEND_DIR),
         capture_output=True,
         text=True,
+        encoding="utf8",
         timeout=120,
     )
     assert build.returncode == 0, f"Frontend build failed:\n{build.stdout}\n{build.stderr}"
@@ -472,7 +474,7 @@ def test_T1_F13_01_student_doubt_box_displays_seeded_doubts_and_statuses(
 
     expect(page.get_by_text("quadratic factorisation", exact=False)).to_be_visible(timeout=10000)
     expect(page.get_by_text("practical assessment", exact=False)).to_be_visible()
-    expect(page.get_by_text("Answered", exact=False).first).to_be_visible()
+    expect(page.get_by_text("Resolved", exact=False).first).to_be_visible()
     expect(page.get_by_text("Pending", exact=False).first).to_be_visible()
 
 
@@ -550,7 +552,7 @@ def test_T1_F14_01_student_sees_all_five_achievement_badges(
     page, _ = page_with_watcher
     ui_login(page, frontend_url, *STUDENT_1_CREDS, expected_url_part="/student")
 
-    for title in ("Top Performer", "Attendance Champ", "Subject Ace", "All-Rounder", "Active Learner"):
+    for title in ("High Achiever", "Attendance Champ", "Subject Ace", "All-Rounder", "Active Learner"):
         expect(page.get_by_text(title, exact=False).first).to_be_visible(timeout=10000)
 
 
@@ -565,8 +567,8 @@ def test_T1_F14_02_top_student_unlocked_badges_match_api(
     ) as resp_info:
         ui_login(page, frontend_url, *STUDENT_2_CREDS, expected_url_part="/student")
     badges = {b["title"]: b["unlocked"] for b in resp_info.value.json()["badges"]}
-    assert badges["Top Performer"] is True and badges["Attendance Champ"] is True
-    for title in ("Top Performer", "Attendance Champ", "Subject Ace", "All-Rounder"):
+    assert badges["High Achiever"] is True and badges["Attendance Champ"] is True
+    for title in ("High Achiever", "Attendance Champ", "Subject Ace", "All-Rounder"):
         expect(page.get_by_text(title, exact=False).first).to_be_visible()
 
 
@@ -581,7 +583,7 @@ def test_T1_F14_03_low_metrics_student_renders_locked_badges_without_error(
     ) as resp_info:
         ui_login(page, stack.frontend_url, "STU1003", "Student@123", expected_url_part="/student")
     badges = {b["title"]: b["unlocked"] for b in resp_info.value.json()["badges"]}
-    assert badges["Top Performer"] is False
+    assert badges["High Achiever"] is False
     assert badges["Active Learner"] is True
     expect(page.get_by_text("Active Learner", exact=False).first).to_be_visible()
 
@@ -643,7 +645,8 @@ def test_T1_F15_02_what_if_simulator_high_sliders_show_low_risk(
     with page.expect_response(lambda r: "/api/v1/ml/predict-live" in r.url and r.status == 200, timeout=15000):
         for idx, val in enumerate((90, 92, 95, 96)):
             _set_range_slider(sliders.nth(idx), val)
-    expect(page.get_by_text("Low Risk", exact=False).first).to_be_visible(timeout=10000)
+    expect(page.get_by_text("Simulated Forecast", exact=False).first).to_be_visible(timeout=10000)
+    expect(page.get_by_text(re.compile(r"(Low|Medium|High) Risk"))).to_have_count(0)
 
 
 def test_T1_F15_03_what_if_simulator_low_sliders_show_high_risk_and_study_hours(
@@ -659,9 +662,10 @@ def test_T1_F15_03_what_if_simulator_low_sliders_show_high_risk_and_study_hours(
         for idx, val in enumerate((40, 42, 45, 60)):
             _set_range_slider(sliders.nth(idx), val)
     data = resp_info.value.json()
-    assert data["risk_level"] == "High Risk"
+    assert data["risk_level"] is None
     assert data["recommended_study_hours"] >= 2.0
-    expect(page.get_by_text("High Risk", exact=False).first).to_be_visible(timeout=10000)
+    expect(page.get_by_text("Simulated Forecast", exact=False).first).to_be_visible(timeout=10000)
+    expect(page.get_by_text(re.compile(r"(Low|Medium|High) Risk"))).to_have_count(0)
 
 
 def test_T1_F15_04_what_if_simulator_updates_dynamically_without_reload(
@@ -678,8 +682,9 @@ def test_T1_F15_04_what_if_simulator_updates_dynamically_without_reload(
 
     with page.expect_response(lambda r: "/api/v1/ml/predict-live" in r.url and r.status == 200, timeout=15000) as resp_info:
         _set_range_slider(sliders.nth(3), 72)
-    assert resp_info.value.json()["risk_level"] in ("Medium Risk", "High Risk")
-    expect(page.get_by_text(re.compile(r"Medium Risk|High Risk")).first).to_be_visible()
+    assert resp_info.value.json()["risk_level"] is None
+    expect(page.get_by_text("Simulated Forecast", exact=False).first).to_be_visible(timeout=10000)
+    expect(page.get_by_text(re.compile(r"(Low|Medium|High) Risk"))).to_have_count(0)
 
 
 def test_T1_F15_05_what_if_simulator_displays_active_model_and_study_hours(
@@ -768,7 +773,7 @@ def test_T1_F16_05_reopen_and_regenerate_lesson_plan_without_duplicates(
 
     open_btn.click()
     page.get_by_role("button", name=re.compile(r"Generate", re.I)).first.click()
-    assert page.get_by_text("Monday", exact=False).count() == 1
+    expect(page.get_by_text("Monday", exact=False)).to_have_count(1)
 
 
 # ---------------------------------------------------------------------------
@@ -796,7 +801,7 @@ def test_T1_F17_02_teacher_creates_high_priority_class_announcement(
     page, _ = page_with_watcher
     ui_login(page, frontend_url, *TEACHER_SARAH_CREDS, expected_url_part="/teacher")
 
-    board = page.locator("section, div").filter(has_text=re.compile(r"Notice Board|Announcements", re.I)).last
+    board = page.locator("form").filter(has=page.locator("#notice-priority"))
     board.get_by_placeholder(re.compile(r"title", re.I)).first.fill(title)
     board.locator("textarea").first.fill("Chapter 4 short quiz.")
     board.locator("select").filter(has_text=re.compile(r"Normal|High", re.I)).first.select_option("High")
@@ -812,30 +817,20 @@ def test_T1_F17_02_teacher_creates_high_priority_class_announcement(
         api_client.delete(f"/api/v1/announcements/{created_id}", headers=teacher_sarah_headers)
 
 
-def test_T1_F17_03_teacher_creates_global_normal_announcement(
+def test_T1_F17_03_teacher_cannot_create_global_announcement(
     page_with_watcher: Tuple[Page, BrowserErrorWatcher],
     frontend_url: str,
     api_client: httpx.Client,
     teacher_sarah_headers: Dict[str, str],
 ) -> None:
-    title = f"Assembly Schedule {unique_tag()}"
     page, _ = page_with_watcher
     ui_login(page, frontend_url, *TEACHER_SARAH_CREDS, expected_url_part="/teacher")
-
-    board = page.locator("section, div").filter(has_text=re.compile(r"Notice Board|Announcements", re.I)).last
-    board.get_by_placeholder(re.compile(r"title", re.I)).first.fill(title)
-    board.locator("textarea").first.fill("Starts 8:30 AM.")
-    board.locator("select").filter(has_text=re.compile(r"All Classes", re.I)).first.select_option(label="All Classes")
-
-    with page.expect_response(lambda r: "/api/v1/announcements" in r.url and r.request.method == "POST") as resp_info:
-        board.get_by_role("button", name=re.compile(r"Post|Create|Publish|Add", re.I)).first.click()
-    assert resp_info.value.status == 200
-    created_id = resp_info.value.json()["id"]
-    try:
-        expect(page.get_by_text(title)).to_be_visible(timeout=10000)
-        expect(page.get_by_text("All Classes").first).to_be_visible()
-    finally:
-        api_client.delete(f"/api/v1/announcements/{created_id}", headers=teacher_sarah_headers)
+    board = page.locator("form").filter(has=page.locator("#notice-priority"))
+    expect(board.get_by_text("All Classes", exact=True)).to_have_count(0)
+    board.get_by_placeholder(re.compile(r"title", re.I)).fill("Assembly Schedule")
+    board.locator("textarea").fill("Starts 8:30 AM.")
+    board.get_by_role("button", name="Publish Notice").click()
+    expect(page.get_by_text("Select an assigned class to publish this notice.")).to_be_visible()
 
 
 def test_T1_F17_04_created_announcement_persists_across_reload(

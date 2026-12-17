@@ -6,12 +6,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# Dependencies (supports a build context at the repo root; the backend copy wins if both exist - keep only one!)
-COPY requirements.txt* backend/requirements.txt* ./
+COPY backend/requirements.txt ./requirements.txt
 # Compiler toolchain only for the duration of the install, then removed from the image.
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential \
-    && if [ -f requirements.txt ]; then pip install --no-cache-dir -r requirements.txt; \
-       else pip install --no-cache-dir -r backend/requirements.txt; fi \
+    && pip install --no-cache-dir -r requirements.txt \
     && apt-get purge -y --auto-remove build-essential \
     && rm -rf /var/lib/apt/lists/*
 
@@ -33,7 +31,7 @@ ENV PORT=8000
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s \
-  CMD python -c "import os,urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/health' % os.environ.get('PORT','8000'), timeout=4)"
+  CMD python -c "import os,urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/ready' % os.environ.get('PORT','8000'), timeout=4)"
 
-# Demo accounts are only seeded when DEMO_MODE=true. A failed seed does not stop the API from starting.
-CMD ["sh", "-c", "case \"${DEMO_MODE:-}\" in true|True|TRUE|1) python backend/seed_data.py || echo 'Demo seed failed (continuing)';; esac; exec uvicorn backend.app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+# Demo accounts are only seeded when DEMO_MODE=true. A failed seed stops the demo release.
+CMD ["sh", "-c", "case \"${DEMO_MODE:-}\" in true|True|TRUE|1) python -m backend.seed_data || exit 1;; esac; exec uvicorn backend.app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]

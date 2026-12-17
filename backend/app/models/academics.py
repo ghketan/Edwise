@@ -10,6 +10,8 @@ class AttendanceRecord(Base, TimestampMixin):
     Attendance records per student, class, subject, date (API-001, R-004, R-014).
     """
     __tablename__ = "attendance_records"
+    version = Column(Integer, nullable=False, default=1, server_default="1")
+    __mapper_args__ = {"version_id_col": version}
 
     id = Column(Integer, primary_key=True, index=True)
     session_id = Column(Integer, ForeignKey("academic_sessions.id", ondelete="CASCADE"), nullable=False)
@@ -72,6 +74,8 @@ class Mark(Base, TimestampMixin):
     between blank (unrecorded) and zero (R-005, UI-004).
     """
     __tablename__ = "marks"
+    version = Column(Integer, nullable=False, default=1, server_default="1")
+    __mapper_args__ = {"version_id_col": version}
 
     id = Column(Integer, primary_key=True, index=True)
     exam_id = Column(Integer, ForeignKey("exams.id", ondelete="CASCADE"), nullable=False)

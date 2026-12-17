@@ -105,4 +105,30 @@ describe('AttendanceEntry race-condition safety and session gating', () => {
     expect(saveAttSpy).not.toHaveBeenCalled();
     expect(getAssignSpy).not.toHaveBeenCalled();
   });
+  function setup(){
+ vi.spyOn(institutionApi,'getTeacherAssignments').mockResolvedValue([{class_id:1,subject_id:1},{class_id:1,subject_id:2}]);
+ vi.spyOn(institutionApi,'getClassSubjects').mockResolvedValue([{id:1,name:'Math'},{id:2,name:'English'}]);
+ vi.spyOn(institutionApi,'getStudents').mockResolvedValue([{id:101,full_name:'Example'}]);
+ vi.spyOn(academicsApi,'saveAttendance').mockResolvedValue({saved_count:1});
+}
+it("keeps save disabled when loading fails",async()=>{
+ setup();
+ vi.spyOn(academicsApi,"getAttendance").mockRejectedValue(new Error("offline"));
+ render(<AttendanceEntry/>);
+ await screen.findByText("Retry load");
+ expect(screen.getByRole("button",{name:/save attendance/i})).toBeDisabled();
+ academicsApi.getAttendance.mockResolvedValue([]);
+ fireEvent.click(screen.getByText("Retry load"));
+ await screen.findByText("Example");
+ expect(screen.getByRole("button",{name:/save attendance/i})).toBeEnabled();
+});
+it("preserves mixed attendance on unedited save",async()=>{
+ setup();
+ vi.spyOn(academicsApi,"getAttendance").mockResolvedValue([{student_id:101,subject_id:1,status:"present"},{student_id:101,subject_id:2,status:"absent"}]);
+ render(<AttendanceEntry/>);
+ await screen.findByText("Example");
+ fireEvent.click(screen.getByRole("button",{name:/save attendance/i}));
+
+ expect(academicsApi.saveAttendance).not.toHaveBeenCalled();
+});
 });

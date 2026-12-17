@@ -16,3 +16,11 @@ frontend
 e2e_tests
 tests
 *.md
+
+*.zip
+*.pptx
+*.docx
+.venv
+**/.pytest_cache
+backend/tests
+backend/requirements-dev.txt

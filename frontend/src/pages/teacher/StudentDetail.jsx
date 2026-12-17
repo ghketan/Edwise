@@ -1,3 +1,4 @@
+import { showModels } from '../../features';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
@@ -59,7 +60,7 @@ export default function StudentDetail() {
       const [stu, markList, recList, examList, subjList, compData] = await Promise.all([
         institutionApi.getStudentById(studentId),
         academicsApi.getStudentMarks(studentId, sessionId),
-        recommendationApi.getStudentRecommendations(studentId, sessionId),
+        showModels ? recommendationApi.getStudentRecommendations(studentId, sessionId) : [],
         academicsApi.getExams(sessionId ? { session_id: sessionId } : {}).catch(() => []),
         institutionApi.getSubjects().catch(() => []),
         sessionId ? analyticsApi.getStudentVsClass(studentId, sessionId).catch(() => null) : null,
@@ -73,7 +74,7 @@ export default function StudentDetail() {
       setComparative(compData);
 
       // Only Teachers and Admins can query ML estimates (D-012)
-      if (role === 'TEACHER' || role === 'ADMINISTRATOR') {
+      if (showModels && (role === 'TEACHER' || role === 'ADMINISTRATOR')) {
         try {
           const est = await mlApi.getStudentEstimate(studentId, sessionId);
           setEstimate(est);
@@ -230,6 +231,7 @@ export default function StudentDetail() {
         </div>
       )}
 
+      {showModels && <>
       {/* Mandatory Playbook Truth Banner (R-015, C-001) */}
       <TruthBanner
         modelVersion={estimate?.model_version || 'v1.0'}
@@ -348,6 +350,7 @@ export default function StudentDetail() {
         )}
       </div>
 
+      </>}
       {/* Student vs Class Comparative Analytics (R-007, R-008, §6.2) */}
       {comparative && (
         <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
@@ -410,6 +413,7 @@ export default function StudentDetail() {
         </div>
       )}
 
+      {showModels && <>
       {/* Rule-based Recommendations (UI-005, R-012, T-014) */}
       <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
         <div className="flex items-center gap-2 mb-3 text-indigo-700">
@@ -486,6 +490,7 @@ export default function StudentDetail() {
         )}
       </div>
 
+      </>}
       {/* Exam Marks History */}
       <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
         <div className="flex items-center gap-2 mb-4 text-indigo-700">

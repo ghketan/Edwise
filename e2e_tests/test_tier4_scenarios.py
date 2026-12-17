@@ -82,7 +82,7 @@ def test_T4_01_exam_prep_and_student_self_service_day(
     assert Path(dl_info.value.path()).read_bytes() == pdf_bytes
 
     expect(page.get_by_text(re.compile(r"100(\.0)?%")).first).to_be_visible()
-    expect(page.get_by_text("Top Performer", exact=False).first).to_be_visible()
+    expect(page.get_by_text("High Achiever", exact=False).first).to_be_visible()
 
     q = f"T401 Science practical doubt [{unique_tag()}]"
     doubt_card = page.locator("section, div").filter(has_text=re.compile(r"Doubt Clearing|Ask a Doubt", re.I)).last
@@ -96,12 +96,14 @@ def test_T4_01_exam_prep_and_student_self_service_day(
     with page.expect_response(lambda r: "/api/v1/ml/predict-live" in r.url and r.status == 200):
         for i, v in enumerate((50, 50, 50, 65)):
             _set_range_slider(sliders.nth(i), v)
-    expect(page.get_by_text("High Risk", exact=False).first).to_be_visible()
+    expect(page.get_by_text("Simulated Forecast", exact=False).first).to_be_visible(timeout=10000)
+    expect(page.get_by_text(re.compile(r"(Low|Medium|High) Risk"))).to_have_count(0)
 
     with page.expect_response(lambda r: "/api/v1/ml/predict-live" in r.url and r.status == 200):
         for i, v in enumerate((90, 92, 94, 96)):
             _set_range_slider(sliders.nth(i), v)
-    expect(page.get_by_text("Low Risk", exact=False).first).to_be_visible()
+    expect(page.get_by_text("Simulated Forecast", exact=False).first).to_be_visible(timeout=10000)
+    expect(page.get_by_text(re.compile(r"(Low|Medium|High) Risk"))).to_have_count(0)
 
     page.locator('aside nav a[href="/student/assignments"]').click()
     page.wait_for_url("**/student/assignments**", wait_until="commit", timeout=10000)
@@ -517,8 +519,9 @@ def test_T4_11_newly_enrolled_zero_history_student_onboarding(
     page.goto(f"{stack.frontend_url}/login", wait_until="domcontentloaded")
     page.get_by_role("button", name="Claim Student Roster").click()
     page.get_by_placeholder("e.g. STU1003").fill(stu["admission_number"])
+    page.locator("#claim-code").fill(stu["claim_code"])
     page.get_by_placeholder("Minimum 8 characters").fill("NewStudent@123")
-    with page.expect_response(lambda r: "/api/v1/auth/register-student" in r.url and r.status == 202):
+    with page.expect_response(lambda r: "/api/v1/auth/register-student" in r.url and r.status == 201):
         page.get_by_role("button", name="Claim Student Record").click()
 
     page.get_by_role("button", name="Sign In", exact=True).click()
@@ -533,4 +536,4 @@ def test_T4_11_newly_enrolled_zero_history_student_onboarding(
     assert g75.status_code == 200 and g100.status_code == 200
     b = stack.api_client.get(f"/api/v1/analytics/student-badges/{stu['id']}", params={"session_id": SESSION_ID}, headers=stu_h).json()
     by_title = {x["title"]: x["unlocked"] for x in b["badges"]}
-    assert by_title["Top Performer"] is False and by_title["All-Rounder"] is False
+    assert by_title["High Achiever"] is False and by_title["All-Rounder"] is False

@@ -9,6 +9,7 @@ from backend.app.core.security import get_password_hash
 from backend.app.models.user import User, UserRole
 from backend.app.schemas.user import UserCreate, UserResponse, UserUpdate
 from backend.app.services.audit_service import create_audit_entry
+from backend.app.services.auth_service import _revoke_user_refresh_sessions
 
 router = APIRouter(prefix="/users", tags=["Users"])
 
@@ -47,7 +48,7 @@ def create_user(
         is_active=user_in.is_active,
         is_verified=user_in.is_verified,
         # The administrator chose this password, so the owner must replace it at first sign-in.
-        must_change_password=user_in.role != UserRole.ADMINISTRATOR,
+        must_change_password=True,
     )
     db.add(user)
     db.flush()
@@ -75,22 +76,20 @@ def update_user(
     db: Session = Depends(get_db),
     admin: User = Depends(require_admin),
 ):
-    user = db.query(User).filter(User.id == user_id).first()
+    # Serialize status changes in a consistent order, then recheck the acting administrator.
+    if user_in.is_active is False or user_in.is_verified is False:
+        admins = db.query(User).filter(User.role == UserRole.ADMINISTRATOR).order_by(
+            User.id
+        ).with_for_update().populate_existing().all()
+        usable = {a.id for a in admins if a.is_active and a.is_verified}
+        if admin.id not in usable or user_id == admin.id or not (usable - {user_id}):
+            raise ForbiddenError("Cannot disable yourself or the last verified administrator.")
+    user = db.query(User).filter(User.id == user_id).with_for_update().populate_existing().first()
     if not user:
         raise NotFoundError("User not found")
 
     if is_protected_demo_username(user.username):
         raise ForbiddenError("The shared demo accounts cannot be modified.")
-
-    # Guard rails: an administrator cannot lock the platform out of administration.
-    if user_in.is_active is False and user.role == UserRole.ADMINISTRATOR:
-        if user.id == admin.id:
-            raise ForbiddenError("You cannot deactivate your own account.")
-        other_active_admins = db.query(User).filter(
-            User.role == UserRole.ADMINISTRATOR, User.is_active.is_(True), User.id != user.id
-        ).count()
-        if other_active_admins == 0:
-            raise ForbiddenError("At least one active administrator must remain.")
 
     old_vals = {"email": user.email, "is_active": user.is_active, "is_verified": user.is_verified}
 
@@ -115,9 +114,11 @@ def update_user(
         except ValueError as e:
             raise ValidationError(str(e))
         password_reset = True
-        user.token_version = (user.token_version or 0) + 1       # revoke every existing session
         user.must_change_password = user.id != admin.id          # the owner must pick their own password
 
+    if password_reset or user_in.is_active is False or user_in.is_verified is False:
+        user.token_version = (user.token_version or 0) + 1
+        _revoke_user_refresh_sessions(db, user.id)
     db.flush()
     new_vals = {"email": user.email, "is_active": user.is_active, "is_verified": user.is_verified}
     if password_reset:

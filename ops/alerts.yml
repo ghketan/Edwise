@@ -1,0 +1,32 @@
+groups:
+  - name: edwise
+    rules:
+      - alert: EdwiseUnavailable
+        expr: up{job="edwise"} == 0 or probe_success{job="edwise-ready"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations: { summary: "Edwise service or database readiness check failed" }
+      - alert: EdwiseServerErrors
+        expr: sum(increase(edwise_http_seconds_count{status=~"5.."}[5m])) > 3
+        for: 1m
+        labels: { severity: critical }
+        annotations: { summary: "Repeated Edwise server errors" }
+      - alert: EdwiseSaveOrExportFailures
+        expr: sum by (route) (increase(edwise_http_seconds_count{route=~".*/(marks|attendance|reports)(/.*)?",status=~"[45].."}[10m])) > 5
+        labels: { severity: warning }
+        annotations: { summary: "Repeated grade, attendance or report errors" }
+      - alert: EdwiseSlowResponses
+        expr: histogram_quantile(0.95, sum by (le) (rate(edwise_http_seconds_bucket[5m]))) > 3
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: "Edwise p95 response time above three seconds" }
+      - alert: EdwiseDatabasePoolPressure
+        expr: edwise_connections_in_use / edwise_connection_limit > 0.85
+        for: 3m
+        labels: { severity: warning }
+        annotations: { summary: "Edwise database pool nearly exhausted" }
+      - alert: EdwiseBackupOverdue
+        expr: absent(edwise_last_backup_unixtime) or time() - edwise_last_backup_unixtime > 90000
+        for: 5m
+        labels: { severity: critical }
+        annotations: { summary: "No recent successful Edwise backup" }

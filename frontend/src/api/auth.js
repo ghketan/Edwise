@@ -2,8 +2,8 @@ import axios from 'axios';
 import api, { LOGOUT_TIMEOUT_MS } from './client';
 
 export const authApi = {
-  login: async (username, password) => {
-    const res = await api.post('/auth/login', { username, password });
+  login: async (username, password, otp) => {
+    const res = await api.post('/auth/login', { username, password, otp: otp || undefined });
     return res.data;
   },
   registerStudent: async (data) => {

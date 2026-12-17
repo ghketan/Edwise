@@ -1,3 +1,4 @@
+import { showModels } from '../../features';
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { institutionApi } from '../../api/institution';
@@ -41,7 +42,7 @@ export default function AnalyticsReports() {
 
   // Load clusters for session (R-011)
   useEffect(() => {
-    if (!sessionId) return undefined;
+    if (!showModels || !sessionId) return undefined;
     let cancelled = false;
     const timer = setTimeout(() => {
       if (cancelled) return;

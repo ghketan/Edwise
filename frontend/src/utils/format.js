@@ -44,6 +44,8 @@ export function uploadSizeError(file, maxMb = MAX_UPLOAD_MB) {
 export function getLocalDateString(d = new Date()) {
   const dateObj = typeof d === 'string' ? new Date(d) : d;
   if (Number.isNaN(dateObj.getTime())) return '';
+  const zone = import.meta.env.VITE_SCHOOL_TIMEZONE;
+  if (zone) return new Intl.DateTimeFormat('sv-SE', { timeZone: zone }).format(dateObj);
   const year = dateObj.getFullYear();
   const month = String(dateObj.getMonth() + 1).padStart(2, '0');
   const day = String(dateObj.getDate()).padStart(2, '0');

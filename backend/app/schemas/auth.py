@@ -34,6 +34,7 @@ class TokenPayload(BaseModel):
 
 
 class LoginRequest(BaseModel):
+    otp: Optional[str] = Field(None, pattern=r"^[0-9]{6}$")
     username: str = Field(..., min_length=1, max_length=100)
     password: str = Field(..., min_length=1, max_length=128)
 

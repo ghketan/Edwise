@@ -15,7 +15,6 @@ from helpers.seed_helpers import (
     TEACHER_SARAH_CREDS,
 )
 from helpers.servers import (
-    EDGE_EXECUTABLE_PATH,
     IsolatedBackendServer,
     IsolatedFrontendServer,
     IsolatedStack,
@@ -66,18 +65,8 @@ def playwright_instance() -> Iterator[Playwright]:
 @pytest.fixture(scope="session")
 def browser(playwright_instance: Playwright) -> Iterator[Browser]:
     headless = is_headless()
-    try:
-        br = playwright_instance.chromium.launch(
-            channel="msedge",
-            headless=headless,
-            args=["--no-sandbox"],
-        )
-    except Exception:
-        br = playwright_instance.chromium.launch(
-            executable_path=EDGE_EXECUTABLE_PATH,
-            headless=headless,
-            args=["--no-sandbox"],
-        )
+    import os
+    br = playwright_instance.chromium.launch(channel=os.getenv("EDWISE_BROWSER_CHANNEL") or None, headless=headless)
     try:
         yield br
     finally:

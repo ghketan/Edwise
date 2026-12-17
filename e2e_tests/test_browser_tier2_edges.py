@@ -240,10 +240,9 @@ def test_T2_F10_04_missing_datesheet_on_server_handled_gracefully_on_click(
     exam = create_exam(stack.api_client, sarah_h, name=f"Ghost DS {unique_tag()}", exam_date=date.today() + timedelta(days=2))
     upload_exam_datesheet(stack.api_client, sarah_h, exam["id"], filename="ghost.pdf")
 
-    # Delete the uploaded file from isolated temp uploads (or backend uploads) to trigger 404
-    for p in list((stack.backend.uploads_dir / "datesheets").glob("*ghost.pdf")) + list(
-        Path(r"d:\Projects\Edwise\backend\uploads\datesheets").glob("*ghost.pdf")
-    ):
+    # Restrict the missing-file fixture to this test's private upload directory.
+    assert stack.backend.uploads_dir is not None
+    for p in (stack.backend.uploads_dir / "datesheets").glob("*ghost.pdf"):
         p.unlink(missing_ok=True)
 
     ui_login(page, stack.frontend_url, *STUDENT_1_CREDS, expected_url_part="/student")
@@ -529,7 +528,7 @@ def test_T2_F14_01_zero_marks_student_shows_locked_performance_badges(
     with page.expect_response(lambda r: f"/api/v1/analytics/student-badges/{stu['id']}" in r.url and r.status == 200) as r_info:
         ui_login(page, stack.frontend_url, stu["admission_number"], stu["password"], expected_url_part="/student")
     by_title = {b["title"]: b["unlocked"] for b in r_info.value.json()["badges"]}
-    assert by_title["Top Performer"] is False
+    assert by_title["High Achiever"] is False
     assert by_title["Subject Ace"] is False
     assert "nan" not in page.locator("main").inner_text().lower()
 
@@ -587,7 +586,7 @@ def test_T2_F14_05_badges_grid_mobile_viewport_no_overflow(
     page, _ = page_with_watcher
     page.set_viewport_size({"width": 375, "height": 812})
     ui_login(page, frontend_url, *STUDENT_1_CREDS, expected_url_part="/student")
-    expect(page.get_by_text("Top Performer", exact=False).first).to_be_visible(timeout=10000)
+    expect(page.get_by_text("High Achiever", exact=False).first).to_be_visible(timeout=10000)
     assert not page.evaluate("() => document.documentElement.scrollWidth > window.innerWidth + 2")
 
 
@@ -608,9 +607,10 @@ def test_T2_F15_01_what_if_all_sliders_zero_clamped_high_risk(
             _set_range_slider(sliders.nth(i), 0)
     data = r_info.value.json()
     assert 0.0 <= data["active_prediction"] <= 100.0
-    assert data["risk_level"] == "High Risk"
+    assert data["risk_level"] is None
     assert data["recommended_study_hours"] == 4.0
-    expect(page.get_by_text("High Risk", exact=False).first).to_be_visible()
+    expect(page.get_by_text("Simulated Forecast", exact=False).first).to_be_visible(timeout=10000)
+    expect(page.get_by_text(re.compile(r"(Low|Medium|High) Risk"))).to_have_count(0)
 
 
 def test_T2_F15_02_what_if_all_sliders_hundred_clamped_low_risk(
@@ -626,9 +626,10 @@ def test_T2_F15_02_what_if_all_sliders_hundred_clamped_low_risk(
             _set_range_slider(sliders.nth(i), 100)
     data = r_info.value.json()
     assert 0.0 <= data["active_prediction"] <= 100.0
-    assert data["risk_level"] == "Low Risk"
+    assert data["risk_level"] is None
     assert data["recommended_study_hours"] == 0.5
-    expect(page.get_by_text("Low Risk", exact=False).first).to_be_visible()
+    expect(page.get_by_text("Simulated Forecast", exact=False).first).to_be_visible(timeout=10000)
+    expect(page.get_by_text(re.compile(r"(Low|Medium|High) Risk"))).to_have_count(0)
 
 
 def test_T2_F15_03_what_if_attendance_69_vs_75_risk_transition(
@@ -641,11 +642,12 @@ def test_T2_F15_03_what_if_attendance_69_vs_75_risk_transition(
     for idx, val in enumerate((75, 75, 75, 69)):
         _set_range_slider(sliders.nth(idx), val)
     page.locator("main, form").first.wait_for(state="visible", timeout=15000)
-    expect(page.get_by_text("High Risk", exact=False).first).to_be_visible(timeout=10000)
+    expect(page.get_by_text("Simulated Forecast", exact=False).first).to_be_visible(timeout=10000)
+    expect(page.get_by_text(re.compile(r"(Low|Medium|High) Risk"))).to_have_count(0)
 
     with page.expect_response(lambda r: "/api/v1/ml/predict-live" in r.url and r.status == 200, timeout=15000) as r_info:
         _set_range_slider(sliders.nth(3), 75)
-    assert r_info.value.json()["risk_level"] == "Medium Risk"
+    assert r_info.value.json()["risk_level"] is None
 
 
 def test_T2_F15_04_rapid_slider_steps_settle_on_latest_value(

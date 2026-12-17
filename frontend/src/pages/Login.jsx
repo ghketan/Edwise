@@ -7,6 +7,7 @@ import LegalModal from '../components/LegalModal';
 
 export default function Login() {
   const [isLoginTab, setIsLoginTab] = useState(true);
+  const [otp, setOtp] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -103,7 +104,7 @@ export default function Login() {
     setLoading(true);
 
     try {
-      const res = await login(username, password);
+      const res = await login(username, password, otp);
       if (res?.must_change_password) {
         navigate('/account/password', { replace: true });
       } else if (res?.role === 'ADMINISTRATOR') {
@@ -950,17 +951,12 @@ export default function Login() {
                   </div>
                 </div>
 
-                {/* Remember device Checkbox */}
-                <div className="flex items-center text-xs pt-0.5">
-                  <label className="flex items-center gap-2 cursor-pointer text-slate-600">
-                    <input
-                      type="checkbox"
-                      defaultChecked
-                      className="w-4 h-4 rounded text-indigo-600 border-slate-300 focus:ring-indigo-500 focus:ring-offset-0"
-                    />
-                    <span>Remember device</span>
-                  </label>
-                </div>
+                {!SHOW_DEMO && <label className="block text-xs font-medium text-slate-700">
+                  Staff authenticator code (students leave blank)
+                  <input autoComplete="one-time-code" inputMode="numeric" maxLength={6}
+                    pattern="[0-9]{6}" value={otp} onChange={e => setOtp(e.target.value.trim())}
+                    className="mt-1 w-full rounded-xl border border-slate-200 px-4 py-2 tracking-widest" />
+                </label>}
 
                 {/* Primary Sign In Button */}
                 <button

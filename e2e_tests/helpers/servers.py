@@ -13,12 +13,9 @@ from typing import Optional, Set
 
 import httpx
 
-REPO_ROOT = Path(r"d:\Projects\Edwise")
-SEED_DB_PATH = REPO_ROOT / "edwise.db"
+REPO_ROOT = Path(__file__).resolve().parents[2]
 FRONTEND_DIR = REPO_ROOT / "frontend"
 VITE_BIN = FRONTEND_DIR / "node_modules" / "vite" / "bin" / "vite.js"
-BACKEND_DATESHEETS_DIR = REPO_ROOT / "backend" / "uploads" / "datesheets"
-EDGE_EXECUTABLE_PATH = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 
 
 def get_free_port() -> int:
@@ -33,25 +30,25 @@ def is_headless() -> bool:
     return raw not in {"0", "false", "no", "off"}
 
 
-def snapshot_datesheets() -> Set[str]:
-    if not BACKEND_DATESHEETS_DIR.exists():
-        return set()
-    return {p.name for p in BACKEND_DATESHEETS_DIR.iterdir() if p.is_file()}
+# One synthetic template per process. Each server gets private copies, never a
+# developer database or production upload directory.
+_seed = tempfile.TemporaryDirectory(prefix="edwise_seed_")
 
-
-def cleanup_new_datesheets(baseline: Set[str]) -> None:
-    if not BACKEND_DATESHEETS_DIR.exists():
-        return
-    for item in BACKEND_DATESHEETS_DIR.iterdir():
-        if item.is_file() and item.name not in baseline:
-            try:
-                item.unlink()
-            except OSError:
-                pass
+def seed_copy(env, destination):
+    template = Path(_seed.name)
+    source = template / "school.db"
+    if not source.exists():
+        seed_env = dict(env, DATABASE_URL=f"sqlite:///{source.as_posix()}",
+                        MODEL_ARTIFACTS_DIR=str(template / "models"),
+                        MODEL_TRAINING_OUTPUT_DIR=str(template / "models"))
+        subprocess.run([sys.executable, "-m", "backend.seed_data"], check=True,
+                       cwd=template, env=seed_env, stdout=subprocess.DEVNULL, timeout=120)
+    shutil.copy2(source, destination)
+    shutil.copytree(template / "models", destination.parent / "models")
 
 
 class IsolatedBackendServer:
-    """Manages an isolated uvicorn backend backed by a temporary copy of edwise.db."""
+    """Manages an isolated uvicorn backend backed by a freshly seeded test database."""
 
     def __init__(self, temp_root: Optional[Path] = None) -> None:
         env_url = os.environ.get("EDWISE_E2E_API_URL", "").strip().rstrip("/")
@@ -61,7 +58,6 @@ class IsolatedBackendServer:
         self._temp_dir: Optional[Path] = temp_root
         self._proc: Optional[subprocess.Popen[str]] = None
         self._log_file = None
-        self._baseline_datesheets: Set[str] = snapshot_datesheets()
         self.uploads_dir: Optional[Path] = None
         self.db_path: Optional[Path] = None
 
@@ -70,14 +66,10 @@ class IsolatedBackendServer:
             self._wait_for_health(timeout=timeout)
             return self.url
 
-        if not SEED_DB_PATH.exists():
-            raise FileNotFoundError(f"Seeded database not found at {SEED_DB_PATH}")
-
         if self._temp_dir is None:
             self._temp_dir = Path(tempfile.mkdtemp(prefix="edwise_e2e_api_"))
 
         self.db_path = self._temp_dir / "test_edwise.db"
-        shutil.copy2(SEED_DB_PATH, self.db_path)
 
         self.uploads_dir = self._temp_dir / "uploads"
         (self.uploads_dir / "datesheets").mkdir(parents=True, exist_ok=True)
@@ -87,8 +79,16 @@ class IsolatedBackendServer:
 
         env = os.environ.copy()
         env["DATABASE_URL"] = f"sqlite:///{self.db_path.as_posix()}"
-        env["PYTHONPATH"] = str(REPO_ROOT)
-        env["UPLOADS_DIR"] = str(self.uploads_dir)
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(REPO_ROOT), env.get("PYTHONPATH")]))
+        env.update(
+            ENVIRONMENT="development", DEMO_MODE="true", FILE_STORAGE="local",
+            BASE_DIR=str(self._temp_dir), EXPORT_DIR=str(self._temp_dir / "exports"),
+            MODEL_ARTIFACTS_DIR=str(self._temp_dir / "models"),
+            MODEL_TRAINING_OUTPUT_DIR=str(self._temp_dir / "models"),
+            RATE_LIMIT_BACKEND="memory", RATE_LIMIT_STORAGE_URL="", MIGRATE_ON_START="false",
+            SCHOOL_TIMEZONE="UTC", SECRET_KEY="",
+        )
+        seed_copy(env, self.db_path)
         env["PYTHONUNBUFFERED"] = "1"
 
         cmd = [
@@ -154,13 +154,12 @@ class IsolatedBackendServer:
                     self._log_file.close()
                 except OSError:
                     pass
-            cleanup_new_datesheets(self._baseline_datesheets)
             if self._owns_temp_dir and self._temp_dir and self._temp_dir.exists():
                 shutil.rmtree(self._temp_dir, ignore_errors=True)
 
 
 class IsolatedFrontendServer:
-    """Manages an isolated Vite dev server proxying /api and /uploads to the isolated backend."""
+    """Manages an isolated Vite production preview server proxying /api and /uploads to the isolated backend."""
 
     def __init__(self, api_url: str, temp_root: Optional[Path] = None) -> None:
         env_url = os.environ.get("EDWISE_E2E_FRONTEND_URL", "").strip().rstrip("/")
@@ -186,30 +185,19 @@ class IsolatedFrontendServer:
         port = get_free_port()
         self.url = f"http://127.0.0.1:{port}"
 
-        vite_node_entry = (FRONTEND_DIR / "node_modules" / "vite" / "dist" / "node" / "index.js").as_uri()
-        react_plugin_entry = (FRONTEND_DIR / "node_modules" / "@vitejs" / "plugin-react" / "dist" / "index.js").as_uri()
+        built = os.environ.get("EDWISE_E2E_BUILT") == "1"
         config_path = self._temp_dir / "vite.e2e.config.mjs"
-        config_content = (
-            f"import {{ defineConfig }} from '{vite_node_entry}';\n"
-            f"import react from '{react_plugin_entry}';\n\n"
-            f"export default defineConfig({{\n"
-            f"  plugins: [react()],\n"
-            f"  server: {{\n"
-            f"    host: '127.0.0.1',\n"
-            f"    port: {port},\n"
-            f"    strictPort: true,\n"
-            f"    proxy: {{\n"
-            f"      '/api': {{ target: '{self.api_url}', changeOrigin: true }},\n"
-            f"      '/uploads': {{ target: '{self.api_url}', changeOrigin: true }},\n"
-            f"    }},\n"
-            f"  }},\n"
-            f"}});\n"
+        config_path.write_text(
+            "const proxy={'/api':" + repr(self.api_url) + "}; export default {server:{proxy},preview:{proxy}};",
+            encoding="utf-8",
         )
-        config_path.write_text(config_content, encoding="utf-8")
+        if built and not (FRONTEND_DIR / "dist" / "index.html").exists():
+            raise FileNotFoundError("Build the frontend before starting browser tests")
 
         cmd = [
             "node",
             str(VITE_BIN),
+            *(["preview"] if built else []),
             "-c",
             str(config_path),
             "--host",

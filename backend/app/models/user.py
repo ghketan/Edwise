@@ -27,6 +27,10 @@ class User(Base, TimestampMixin):
     # Set for accounts whose password was chosen by someone else (admin-created, admin-reset).
     must_change_password = Column(Boolean, nullable=False, default=False, server_default=false())
 
+    # Only encrypted TOTP material is persisted. Recovery requires re-enrolment.
+    mfa_secret = Column(String(255), nullable=True)
+    mfa_counter = Column(Integer, nullable=True)
+
     # Relationships
     student_profile = relationship("Student", back_populates="user", uselist=False)
     teacher_profile = relationship("Teacher", back_populates="user", uselist=False)

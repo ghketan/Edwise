@@ -1,3 +1,4 @@
+import { showModels } from '../../features';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { academicsApi } from '../../api/academics';
@@ -231,14 +232,14 @@ export default function StudentDashboard() {
       </div>
 
       {/* Subject-Wise Performance & Failure Risk Diagnostic */}
-      <SubjectPerformanceDiagnostic
+      {showModels && <SubjectPerformanceDiagnostic
         subjects={subjects}
         marks={marks}
         exams={exams}
         attendanceRecords={attendance?.records || []}
         assignments={assignments}
         submissions={submissions}
-      />
+      />}
 
       {/* Upcoming Exams & Notice Board */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 min-w-0">
@@ -255,7 +256,7 @@ export default function StudentDashboard() {
       {/* Attendance 75% Goal Planner & What-If Simulator */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 min-w-0">
         <AttendanceGoalCard goal={attendanceGoal} />
-        <WhatIfSimulatorCard subjects={subjects} />
+        {showModels && <WhatIfSimulatorCard subjects={subjects} />}
       </div>
 
       {/* Achievement Badges */}

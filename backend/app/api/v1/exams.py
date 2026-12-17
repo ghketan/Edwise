@@ -13,7 +13,7 @@ from backend.app.api.deps import (
     limit_per_user,
     require_teacher_or_admin,
 )
-from backend.app.core.config import settings
+from backend.app.core.config import settings, school_today
 from backend.app.core.rate_limit import UPLOADS_PER_USER
 from backend.app.core.exceptions import NotFoundError, ValidationError
 from backend.app.core.file_store import delete_file, display_name, guess_content_type, read_file, save_file
@@ -69,7 +69,7 @@ def api_create_exam(
         joinedload(Exam.subject),
         joinedload(Exam.class_obj)
     ).filter(Exam.id == created.id).first()
-    return _enrich_exam(exam, datetime.now(timezone.utc).date())
+    return _enrich_exam(exam, school_today())
 
 
 @router.get("", response_model=List[ExamResponse])
@@ -132,7 +132,7 @@ def api_get_exams(
         query = query.filter(Exam.subject_id == subject_id)
 
     exams = query.order_by(Exam.date.asc()).all()
-    today = datetime.now(timezone.utc).date()
+    today = school_today()
     for ex in exams:
         _enrich_exam(ex, today)
     return exams
@@ -178,7 +178,7 @@ def api_get_exam(
             section_id=exam.section_id
         )
 
-    today = datetime.now(timezone.utc).date()
+    today = school_today()
     return _enrich_exam(exam, today)
 
 

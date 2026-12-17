@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 # Attendance
 class AttendanceEntry(BaseModel):
+    expected_versions: Optional[dict[int, int]] = None
     student_id: int
     status: str  # present, absent, late, excused
     notes: Optional[str] = Field(None, max_length=255)
@@ -48,6 +49,7 @@ class AttendanceBulkSave(BaseModel):
 
 
 class AttendanceRecordResponse(BaseModel):
+    version: int
     id: int
     session_id: int
     class_id: int
@@ -146,6 +148,7 @@ class ExamResponse(ExamBase):
 
 # Mark
 class MarkEntry(BaseModel):
+    expected_version: Optional[int] = Field(None, ge=0)
     student_id: int
     score: Optional[float] = None  # None indicates blank/unrecorded; 0.0 is an explicit zero
     is_absent: bool = False
@@ -162,6 +165,7 @@ class MarksBulkSave(BaseModel):
 
 
 class MarkResponse(BaseModel):
+    version: int
     id: int
     exam_id: int
     student_id: int

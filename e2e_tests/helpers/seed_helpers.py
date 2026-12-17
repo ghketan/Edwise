@@ -144,17 +144,19 @@ def claim_student_account(
     admission_number: str,
     class_id: int = CLASS_ID,
     password: str = "Student@123",
+    claim_code: str = "DEMO-CLAIM",
 ) -> dict:
     resp = client.post(
         "/api/v1/auth/register-student",
         json={
             "admission_number": admission_number,
+            "claim_code": claim_code,
             "class_id": class_id,
             "password": password,
             "contact_email": f"{admission_number.lower()}@student.edwise.internal",
         },
     )
-    assert resp.status_code == 202, f"claim_student_account failed: {resp.status_code} {resp.text}"
+    assert resp.status_code == 201, f"claim_student_account failed: {resp.status_code} {resp.text}"
     return resp.json()
 
 
@@ -211,10 +213,12 @@ def create_fresh_student(
     assert enr_resp.status_code == 200, f"enrollments failed: {enr_resp.status_code} {enr_resp.text}"
 
     if claim:
-        claim_student_account(client, adm_no, class_id=class_id, password=password)
+        claim_student_account(client, adm_no, class_id=class_id, password=password,
+                              claim_code=imp_resp.json()["claim_codes"][0]["claim_code"])
 
     return {
         "student": student_obj,
+        "claim_code": imp_resp.json()["claim_codes"][0]["claim_code"],
         "id": student_obj["id"],
         "admission_number": adm_no,
         "password": password,
@@ -262,7 +266,10 @@ def record_attendance_days(
     session_id: int = SESSION_ID,
     start_date: Optional[date] = None,
 ) -> None:
-    base = start_date or date(2026, 1, 1)
+    base = start_date or date.today() - timedelta(days=present_count + absent_count)
+    # Historical fixture creation uses the school office role. Teacher window tests are separate.
+    if base < date.today() - timedelta(days=14):
+        headers = auth_headers_for(client, ADMIN_CREDS)
     idx = 0
     for status, total in (("present", present_count), ("absent", absent_count)):
         for _ in range(total):
@@ -276,6 +283,7 @@ def record_attendance_days(
                     "section_id": section_id,
                     "subject_id": subject_id,
                     "date": rec_date.isoformat(),
+                    "reason": "Historical attendance fixture",
                     "entries": [{"student_id": student_id, "status": status}],
                 },
                 headers=headers,

@@ -1,4 +1,5 @@
 from fastapi import APIRouter
+from backend.app.core.config import settings
 from backend.app.api.v1 import (
     analytics,
     announcements,
@@ -30,9 +31,10 @@ api_router.include_router(assignments.router)
 api_router.include_router(announcements.router)
 api_router.include_router(doubts.router)
 api_router.include_router(analytics.router)
-api_router.include_router(ml.router)
+if settings.predictions_enabled:
+    api_router.include_router(ml.router)
+    api_router.include_router(recommendations.router)
 api_router.include_router(students.router)
-api_router.include_router(recommendations.router)
 api_router.include_router(reports.router)
 api_router.include_router(audit.router)
 api_router.include_router(legal.router)

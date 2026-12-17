@@ -84,7 +84,7 @@ export default function AiLessonPlanModal({
             </div>
           </div>
           <button
-            onClick={onClose}
+            aria-label="Close lesson plan" onClick={onClose}
             className="p-1 rounded-lg text-outline hover:text-on-surface transition-colors"
           >
             <X className="w-4 h-4" />
@@ -120,7 +120,7 @@ export default function AiLessonPlanModal({
             className="w-full py-2.5 px-4 text-xs font-bold text-white bg-primary-container hover:opacity-95 rounded-xl shadow-md shadow-indigo-200 flex items-center justify-center gap-2 transition-all active:scale-[0.98] disabled:opacity-50"
           >
             <Sparkles className="w-4 h-4" />
-            <span>{loading ? 'Synthesizing Lesson Plan...' : 'Generate 4-Week Remedial Plan'}</span>
+            <span>{loading ? 'Synthesizing Lesson Plan...' : 'Generate Weekly Remedial Plan'}</span>
           </button>
         </div>
 
@@ -138,14 +138,14 @@ export default function AiLessonPlanModal({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-bold text-on-surface flex items-center gap-1.5">
                   <BookOpen className="w-4 h-4 text-primary" />
-                  Target Focus Subject: {plan.lowest_subject_name}
+                  Target Focus Subject: {plan.focus_subject}
                 </span>
                 <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border font-mono ${statusStyle}`}>
                   {plan.performance_status}
                 </span>
               </div>
               <p className="text-xs text-on-surface-variant leading-relaxed font-medium">
-                {plan.pedagogical_focus}
+                Class average: {plan.avg_score}%
               </p>
             </div>
 
@@ -155,20 +155,19 @@ export default function AiLessonPlanModal({
                 Weekly Remedial Curriculum
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {plan.suggested_schedule?.map((item) => (
+                {plan.weekly_schedule?.map((item) => (
                   <div
-                    key={item.week}
+                    key={item.day}
                     className="p-3 rounded-xl border border-glass-border bg-surface-container-lowest/80 space-y-1 shadow-xs"
                   >
                     <div className="flex items-center justify-between text-xs font-bold text-primary font-mono">
-                      <span>Week {item.week}</span>
+                      <span>{item.day}</span>
                       <span className="text-[10px] text-outline font-sans flex items-center gap-1">
                         <Clock className="w-3 h-3" />
-                        {item.hours_per_week} hrs/wk
+                        {item.hours} hrs
                       </span>
                     </div>
                     <div className="font-semibold text-xs text-on-surface">{item.topic}</div>
-                    <p className="text-[11px] text-on-surface-variant font-medium">{item.activities}</p>
                   </div>
                 ))}
               </div>

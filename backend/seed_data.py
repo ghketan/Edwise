@@ -38,6 +38,8 @@ from backend.app.models.user import User, UserRole
 
 
 def seed_database():
+    if settings.school_mode:
+        raise RuntimeError("Demo seeding is disabled for school deployments")
     print("Beginning EDWISE database seeding...")
     if migrate_database(engine) is None:     # migrations not in use (flag off / no baseline): legacy path
         Base.metadata.create_all(bind=engine)

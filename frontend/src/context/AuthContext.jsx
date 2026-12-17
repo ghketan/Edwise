@@ -255,9 +255,9 @@ export const AuthProvider = ({ children }) => {
     };
   }, [token, logout]);
 
-  const login = async (username, password) => {
+  const login = async (username, password, otp) => {
     const attemptGen = bumpAuthGeneration();
-    const res = await authApi.login(username, password);
+    const res = await authApi.login(username, password, ...(otp ? [otp] : []));
     if (attemptGen !== getAuthGeneration()) {
       return null;
     }

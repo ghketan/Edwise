@@ -32,6 +32,10 @@ export default function TeacherNoticeBoard({
       setMsg({ text: 'Title and content are required.', type: 'error' });
       return;
     }
+    if (!targetClassId && role !== 'ADMINISTRATOR') {
+      setMsg({ text: 'Select an assigned class to publish this notice.', type: 'error' });
+      return;
+    }
     if (!sessionId) {
       setMsg({ text: 'Active academic session is required.', type: 'error' });
       return;
@@ -137,7 +141,7 @@ export default function TeacherNoticeBoard({
             onChange={(e) => setTargetClassId(e.target.value)}
             className="w-full text-xs rounded-xl border border-glass-border bg-surface-container-lowest px-3 py-2 text-on-surface font-semibold focus:outline-none focus:ring-2 focus:ring-primary-container"
           >
-            <option value="">All Classes</option>
+            <option value="">{role === 'ADMINISTRATOR' ? 'All Classes' : 'Select a class'}</option>
             {scopedClasses.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
@@ -247,9 +251,9 @@ export default function TeacherNoticeBoard({
                 <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[10px] text-outline font-mono">
                   <span className="inline-flex items-center gap-1 font-sans">
                     <Tag className="w-3 h-3 text-secondary" />
-                    {item.target_class_name || 'All Classes'}
+                    {item.class_name || 'All Classes'}
                   </span>
-                  <span>By {item.author_name || 'Administration'}</span>
+                  <span>By {item.teacher_name || 'Administration'}</span>
                 </div>
               </div>
             );

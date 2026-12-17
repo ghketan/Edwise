@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel
 from typing import List
+from backend.app.core.config import settings
 
 router = APIRouter(prefix="/legal", tags=["legal"])
 
@@ -171,28 +172,50 @@ TERMS_OF_SERVICE = LegalDocument(
 )
 
 
+def public_document(demo):
+    if not settings.school_mode:
+        return demo
+    return LegalDocument(
+        id=demo.id, title=f"{settings.SCHOOL_NAME} — {demo.title.split(' - ')[-1]}",
+        jurisdiction="See school policy", version="School edition", last_updated="See published policy",
+        summary="Access is limited to authorised school users. Use records only for assigned school duties.",
+        sections=[
+            LegalSection(heading="Educational records", content=(
+                "The school manages rosters, attendance, assessments, submissions, staff activity and audit records. "
+                "Model predictions are disabled in this deployment."
+            )),
+            LegalSection(heading="School policy", content=(
+                "For authorised uses, service providers, retention periods, rights and support procedures see "
+                f"{settings.PRIVACY_NOTICE_URL}"
+            )),
+            LegalSection(heading="Access, correction and incident reporting",
+                         content=f"Contact the school at {settings.PRIVACY_CONTACT}."),
+        ],
+    )
+
+
 @router.get("/privacy", response_model=LegalDocument)
 def get_privacy_policy():
     """Retrieve the official EDWISE Institutional Privacy Policy (Publicly Accessible)."""
-    return PRIVACY_POLICY
+    return public_document(PRIVACY_POLICY)
 
 
 @router.get("/privacy-policy", response_model=LegalDocument)
 def get_privacy_policy_alias():
     """Alias for privacy policy."""
-    return PRIVACY_POLICY
+    return public_document(PRIVACY_POLICY)
 
 
 @router.get("/terms", response_model=LegalDocument)
 def get_terms_of_service():
     """Retrieve the official EDWISE Institutional Terms of Service (Publicly Accessible)."""
-    return TERMS_OF_SERVICE
+    return public_document(TERMS_OF_SERVICE)
 
 
 @router.get("/terms-of-service", response_model=LegalDocument)
 def get_terms_of_service_alias():
     """Alias for terms of service."""
-    return TERMS_OF_SERVICE
+    return public_document(TERMS_OF_SERVICE)
 
 
 @router.get("/{doc_type}", response_model=LegalDocument)
@@ -200,9 +223,9 @@ def get_legal_document(doc_type: str):
     """Retrieve legal document by type ('privacy' or 'terms')."""
     clean = doc_type.lower().strip()
     if clean in ("privacy", "privacy-policy", "privacy_policy"):
-        return PRIVACY_POLICY
+        return public_document(PRIVACY_POLICY)
     elif clean in ("terms", "terms-of-service", "terms_of_service", "tos"):
-        return TERMS_OF_SERVICE
+        return public_document(TERMS_OF_SERVICE)
     raise HTTPException(
         status_code=status.HTTP_404_NOT_FOUND,
         detail=f"Legal document '{doc_type}' not found. Supported: 'privacy', 'terms'.",

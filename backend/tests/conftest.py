@@ -79,7 +79,10 @@ def setup_test_db():
 def db():
     connection = test_engine.connect()
     transaction = connection.begin()
-    session = TestingSessionLocal(bind=connection)
+    # Keep test data inside an explicit outer SQLite transaction. Each request may
+    # commit or roll back its own savepoint without losing prior successful writes.
+    connection.exec_driver_sql("BEGIN")
+    session = TestingSessionLocal(bind=connection, join_transaction_mode="create_savepoint")
 
     # Dependency override
     def override_get_db():

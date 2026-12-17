@@ -45,6 +45,19 @@ class Settings(BaseSettings):
     # Public demo deployment: seeds well-known demo accounts and enables the
     # demo-only conveniences. MUST be false for any deployment with real data.
     DEMO_MODE: bool = False
+    MFA_ENCRYPTION_KEY: Optional[str] = None
+    METRICS_TOKEN: Optional[str] = None
+    SCHOOL_NAME: Optional[str] = None
+    PRIVACY_CONTACT: Optional[str] = None
+    PRIVACY_NOTICE_URL: Optional[str] = None
+
+    @property
+    def school_mode(self) -> bool:
+        return self.is_production and not self.DEMO_MODE
+
+    @property
+    def predictions_enabled(self) -> bool:
+        return not self.school_mode
 
     # Database (either DATABASE_URL directly or raw POSTGRES_* components safely encoded via URL builder)
     DATABASE_URL: str = "sqlite:///./edwise.db"
@@ -54,6 +67,8 @@ class Settings(BaseSettings):
     POSTGRES_PASSWORD: Optional[str] = None
     POSTGRES_DB: Optional[str] = None
     MIGRATE_ON_START: bool = False
+    DB_POOL_SIZE: int = 5
+    DB_MAX_OVERFLOW: int = 5
 
     @field_validator("DATABASE_URL", mode="before")
     @classmethod
@@ -170,6 +185,8 @@ class Settings(BaseSettings):
         except ZoneInfoNotFoundError as exc:
             raise ValueError(f"Invalid SCHOOL_TIMEZONE '{self.SCHOOL_TIMEZONE}'") from exc
 
+        if self.school_mode and "CORS_ALLOW_ORIGIN_REGEX" not in self.model_fields_set:
+            self.CORS_ALLOW_ORIGIN_REGEX = None
         if self.is_production:
             key = self.SECRET_KEY or ""
             if len(key) < MIN_SECRET_LENGTH or is_known_bad_secret(key):

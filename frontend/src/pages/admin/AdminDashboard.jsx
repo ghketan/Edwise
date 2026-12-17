@@ -1,3 +1,4 @@
+import { showModels } from '../../features';
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { institutionApi } from '../../api/institution';
@@ -38,7 +39,7 @@ export default function AdminDashboard() {
         institutionApi.getClasses().catch(() => []),
         institutionApi.getStudents().catch(() => []),
         institutionApi.getTeachers().catch(() => []),
-        mlApi.getModelRegistry().catch(() => []),
+        showModels ? mlApi.getModelRegistry().catch(() => []) : [],
       ]);
 
       const sessions = Array.isArray(sessList) ? sessList : [];
@@ -70,7 +71,7 @@ export default function AdminDashboard() {
         <div>
           <h1 className="text-xl font-bold text-slate-900 tracking-tight">Institution Overview</h1>
           <p className="text-xs text-slate-500 mt-0.5">
-            Academic configuration, student roster management, and model registry governance.
+            Academic configuration and student roster management.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -186,7 +187,7 @@ export default function AdminDashboard() {
         </div>
       </div>
 
-      {/* Active Models Quick Glance */}
+      {showModels && <>
       <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-2">
@@ -250,6 +251,7 @@ export default function AdminDashboard() {
           </table>
         </div>
       </div>
+      </>}
     </div>
   );
 }

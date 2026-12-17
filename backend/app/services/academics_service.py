@@ -1,6 +1,9 @@
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import List, Optional, Set
+from functools import wraps
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm.exc import StaleDataError
 import math
 import numpy as np
 from sqlalchemy.orm import Session
@@ -103,6 +106,36 @@ def assert_student_in_class(
 
 
 # Attendance Service
+_CONCURRENT_EDIT = "Records changed since loading. Compare your edits with the latest records and reload before retrying."
+
+
+def _check_version(row, expected):
+    # Zero means the client observed no row. Older clients are for demo/development only.
+    if expected is None and not settings.school_mode:
+        return
+    if expected != (row.version if row else 0):
+        raise ConflictError(_CONCURRENT_EDIT)
+
+
+def _academic_write(fn):
+    @wraps(fn)
+    def guarded(db, *args, **kwargs):
+        try:
+            return fn(db, *args, **kwargs)
+        except (IntegrityError, StaleDataError) as exc:
+            db.rollback()
+            if isinstance(exc, IntegrityError):
+                code = getattr(exc.orig, "pgcode", None)
+                if code != "23505" and "UNIQUE constraint failed" not in str(exc.orig):
+                    raise
+            raise ConflictError(_CONCURRENT_EDIT) from exc
+        except ConflictError:
+            db.rollback()
+            raise
+    return guarded
+
+
+@_academic_write
 def save_attendance(
     db: Session,
     attendance_in: AttendanceBulkSave,
@@ -162,8 +195,8 @@ def save_attendance(
         change_reason = normalize_reason(change_reason, required=False, default="")
 
     saved_count = 0
-    for target_sub_id in target_subject_ids:
-        for entry in entries:
+    for target_sub_id in sorted(target_subject_ids):
+        for entry in sorted(entries, key=lambda e: e.student_id):
             existing = db.query(AttendanceRecord).filter(
                 AttendanceRecord.student_id == entry.student_id,
                 AttendanceRecord.session_id == attendance_in.session_id,
@@ -171,12 +204,15 @@ def save_attendance(
                 AttendanceRecord.date == attendance_in.date
             ).first()
 
+            expected = entry.expected_versions
+            _check_version(existing, expected.get(target_sub_id, 0) if expected is not None else None)
             if existing:
+                notes = entry.notes if "notes" in entry.model_fields_set else existing.notes
                 if existing.class_id != attendance_in.class_id:
                     raise ConflictError(
                         f"Attendance for student {entry.student_id} on this date already belongs to a different class"
                     )
-                if existing.status != entry.status or existing.notes != entry.notes:
+                if existing.status != entry.status or existing.notes != notes:
                     record_age_days = (school_today() - attendance_in.date).days
                     if record_age_days > settings.ATTENDANCE_REASON_AFTER_DAYS and not change_reason:
                         # Raised before commit: nothing from this request is saved.
@@ -186,7 +222,7 @@ def save_attendance(
                         )
                     old_val = {"status": existing.status, "notes": existing.notes}
                     existing.status = entry.status
-                    existing.notes = entry.notes
+                    existing.notes = notes
                     existing.section_id = attendance_in.section_id
                     existing.recorded_by = recorded_by_teacher_id
                     db.flush()
@@ -198,7 +234,7 @@ def save_attendance(
                         entity_name="attendance",
                         entity_id=existing.id,
                         old_values=old_val,
-                        new_values={"status": entry.status, "notes": entry.notes},
+                        new_values={"status": entry.status, "notes": notes},
                         reason=change_reason or "Teacher updated attendance record"
                     )
                 saved_count += 1
@@ -328,6 +364,7 @@ def get_exams(
 
 
 # Marks Service
+@_academic_write
 def save_marks(
     db: Session,
     marks_in: MarksBulkSave,
@@ -352,6 +389,9 @@ def save_marks(
 
     # 2. Pre-validate all scores and enrollment before modifying database (Invariant 3, H-02, H-03)
     changes_existing = False
+    current = {row.student_id: row for row in db.query(Mark).filter(
+        Mark.exam_id == exam.id, Mark.student_id.in_(seen_students)
+    ).order_by(Mark.student_id).with_for_update().populate_existing().all()}
     for entry in marks_in.entries:
         if entry.is_absent and entry.score is not None:
             raise ValidationError("Student marked absent cannot simultaneously have a recorded score")
@@ -373,10 +413,8 @@ def save_marks(
             section_id=exam.section_id
         )
 
-        existing_mark = db.query(Mark).filter(
-            Mark.exam_id == marks_in.exam_id,
-            Mark.student_id == entry.student_id
-        ).first()
+        existing_mark = current.get(entry.student_id)
+        _check_version(existing_mark, entry.expected_version)
         if existing_mark and (
             existing_mark.score != entry.score
             or existing_mark.is_absent != entry.is_absent
@@ -393,11 +431,7 @@ def save_marks(
 
     saved_count = 0
     for entry in marks_in.entries:
-        existing = db.query(Mark).filter(
-            Mark.exam_id == marks_in.exam_id,
-            Mark.student_id == entry.student_id
-        ).first()
-
+        existing = current.get(entry.student_id)
         if existing:
             if existing.score != entry.score or existing.is_absent != entry.is_absent or existing.remarks != entry.remarks:
                 old_val = {"score": existing.score, "is_absent": existing.is_absent, "remarks": existing.remarks}
@@ -933,6 +967,7 @@ def generate_ai_lesson_plan(
 
 
 # Bulk Marks CSV Import
+@_academic_write
 def import_marks_csv(
     db: Session,
     csv_text: str,
@@ -974,6 +1009,7 @@ def import_marks_csv(
         raise ValidationError("CSV file has no header row")
 
     validated_rows = []
+    expected_versions = {}
     seen_pairs = set()
     checked_exam_ids = set()
     if default_exam is not None:
@@ -1054,6 +1090,8 @@ def import_marks_csv(
                     raise ValidationError(
                         f"Row {row_num}: CSV Exam ID {parsed_eid} conflicts with selected exam {default_exam.id}"
                     )
+            if exam_name and exam_name.casefold() != default_exam.name.casefold():
+                raise ValidationError(f"Row {row_num}: Exam name conflicts with the selected exam")
             exam = default_exam
         elif exam_id_val is not None:
             try:
@@ -1187,6 +1225,12 @@ def import_marks_csv(
                 f"Row {row_num}: Score {score_float} is out of bounds for exam max marks {exam.max_marks}"
             )
 
+        version = row.get("version") or row.get("Version")
+        if version:
+            try:
+                expected_versions[(exam.id, student.id)] = int(version)
+            except ValueError as exc:
+                raise ValidationError(f"Row {row_num}: Invalid version") from exc
         validated_rows.append((exam, student, score_float))
 
     if not validated_rows:
@@ -1194,6 +1238,7 @@ def import_marks_csv(
 
     # Prefetch all relevant existing marks in batches (sorted deterministically; row-locked on PostgreSQL)
     # so justification validation and writes evaluate the exact same snapshot without N+1 queries.
+    validated_rows.sort(key=lambda item: (item[0].id, item[1].id))
     existing_marks = {}
     dialect_name = db.bind.dialect.name if db.bind is not None else ""
     batch_size = 500
@@ -1216,6 +1261,10 @@ def import_marks_csv(
             key = (m.exam_id, m.student_id)
             if key in chunk_pairs:
                 existing_marks[key] = m
+
+    for exam, student, _ in validated_rows:
+        key = (exam.id, student.id)
+        _check_version(existing_marks.get(key), expected_versions.get(key, 0 if settings.school_mode else None))
 
     # R-014: any change to an existing mark requires an explicit justification
     changes_existing = any(

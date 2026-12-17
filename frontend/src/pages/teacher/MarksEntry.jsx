@@ -15,7 +15,7 @@ export default function MarksEntry() {
   const [selectedSubjectId, setSelectedSubjectId] = useState('');
   const [examTypeFilter, setExamTypeFilter] = useState('all');
   const [exams, setExams] = useState([]);
-  const [selectedExamId, setSelectedExamId] = useState('');
+  const [requestedExam, setSelectedExamId] = useState('');
   const [students, setStudents] = useState([]);
   const [existingMarks, setExistingMarks] = useState({});
   const [marksState, setMarksState] = useState({});
@@ -53,6 +53,21 @@ export default function MarksEntry() {
 
   const currentTeacherId = teacherId || teacherProfile?.id;
   const sessionId = activeSession?.id;
+
+  const [loadedKey, setLoadedKey] = useState(null);
+  const [rosterKey, setRosterKey] = useState(null);
+  const [examScope, setExamScope] = useState(null);
+  const scopeKey = JSON.stringify([sessionId, selectedClassId, selectedSubjectId]);
+  const visibleExams = examScope === scopeKey
+    ? exams.filter(e => examTypeFilter === 'all' || e.exam_type === examTypeFilter)
+    : [];
+  const activeExam = visibleExams.find(e => String(e.id) === requestedExam) || visibleExams[0];
+  const selectedExamId = activeExam ? String(activeExam.id) : '';
+  const selectionKey = JSON.stringify([scopeKey, selectedExamId, marksRefreshTick]);
+  const ready = !!activeExam && loadedKey === selectionKey && rosterKey === selectedClassId;
+  const busy = saving || uploadingCsv || uploadingDatesheet || isAuditModalOpen;
+  const canDiscard = () => JSON.stringify(marksState) === JSON.stringify(existingMarks)
+    || window.confirm('Discard unsaved marks for the current exam?');
 
   // 1. Load teacher classes & scopes
   useEffect(() => {
@@ -112,11 +127,16 @@ export default function MarksEntry() {
     if (!selectedClassId) return;
     let cancelled = false;
 
+    setRosterKey(null);
+    setStudents([]);
     // Load whole class students
     institutionApi
       .getStudents(selectedClassId)
       .then((stuList) => {
-        if (!cancelled) setStudents(Array.isArray(stuList) ? stuList : []);
+        if (!cancelled && Array.isArray(stuList)) {
+          setStudents(stuList);
+          setRosterKey(selectedClassId);
+        }
       })
       .catch(() => {
         if (!cancelled) setStudents([]);
@@ -165,6 +185,7 @@ export default function MarksEntry() {
     }
 
     let cancelled = false;
+    setExamScope(null);
     setLoading(true);
 
     academicsApi
@@ -176,6 +197,7 @@ export default function MarksEntry() {
       .then((examList) => {
         if (cancelled) return;
         const validExams = Array.isArray(examList) ? examList : [];
+        setExamScope(scopeKey);
         setExams(validExams);
         if (validExams.length > 0) {
           setSelectedExamId((prev) =>
@@ -205,9 +227,12 @@ export default function MarksEntry() {
 
   // 3. Load existing marks for selected exam with short debounce to avoid aborted reloads
   useEffect(() => {
+    setLoadedKey(null);
+    setExistingMarks({});
+    setMarksState({});
+    setPendingPayload(null);
+    setIsAuditModalOpen(false);
     if (!selectedExamId) {
-      setExistingMarks({});
-      setMarksState({});
       return undefined;
     }
 
@@ -223,12 +248,14 @@ export default function MarksEntry() {
           if (Array.isArray(marksList)) {
             marksList.forEach((m) => {
               markMap[m.student_id] = {
+                version: m.version,
                 score: m.score !== null && m.score !== undefined ? String(m.score) : '',
                 is_absent: Boolean(m.is_absent),
                 remarks: m.remarks || '',
               };
             });
           }
+          setLoadedKey(selectionKey);
           setExistingMarks(markMap);
           setMarksState(markMap);
         })
@@ -248,9 +275,7 @@ export default function MarksEntry() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [selectedExamId, marksRefreshTick]);
-
-  const activeExam = exams.find((e) => e.id === parseInt(selectedExamId, 10));
+  }, [selectionKey]);
 
   const handleScoreChange = (studentId, value) => {
     setMarksState((prev) => ({
@@ -286,6 +311,7 @@ export default function MarksEntry() {
 
   const handleCreateExamSubmit = async (e) => {
     e.preventDefault();
+    if (!canDiscard()) return;
     if (!sessionId) {
       setMsg({ text: 'Select an active academic session before creating an exam.', type: 'error' });
       return;
@@ -308,6 +334,7 @@ export default function MarksEntry() {
         time_slot: newExam.time_slot || '09:00 AM - 12:00 PM',
       });
       setExams((prev) => [created, ...prev]);
+      setExamTypeFilter('all');
       setSelectedExamId(String(created.id));
       setShowCreateExam(false);
       setMsg({ text: `Exam "${created.name}" created successfully!`, type: 'success' });
@@ -317,7 +344,7 @@ export default function MarksEntry() {
   };
 
   const handleInitiateSave = () => {
-    if (!activeExam) return;
+    if (!ready) return;
     setMsg({ text: '', type: '' });
 
     let hasEdits = false;
@@ -357,6 +384,7 @@ export default function MarksEntry() {
         if (existing) hasEdits = true;
         entriesToSave.push({
           student_id: student.id,
+          expected_version: existing?.version ?? 0,
           score: numScore,
           is_absent: isAbsent,
           remarks: state.remarks || null,
@@ -383,6 +411,7 @@ export default function MarksEntry() {
   };
 
   const executeSave = async (payload, reason) => {
+    if (!ready || payload?.exam_id !== activeExam.id) return;
     setSaving(true);
     try {
       const res = await academicsApi.saveMarks({
@@ -393,19 +422,7 @@ export default function MarksEntry() {
         text: `Successfully recorded ${res.saved_count || payload.entries.length} marks with audit confirmation!`,
         type: 'success',
       });
-      const marksList = await academicsApi.getMarksForExam(activeExam.id);
-      const markMap = {};
-      if (Array.isArray(marksList)) {
-        marksList.forEach((m) => {
-          markMap[m.student_id] = {
-            score: m.score !== null && m.score !== undefined ? String(m.score) : '',
-            is_absent: Boolean(m.is_absent),
-            remarks: m.remarks || '',
-          };
-        });
-      }
-      setExistingMarks(markMap);
-      setMarksState(markMap);
+      setMarksRefreshTick(t => t + 1);
     } catch (err) {
       setMsg({ text: extractApiError(err, 'Failed to save marks.'), type: 'error' });
     } finally {
@@ -460,6 +477,7 @@ export default function MarksEntry() {
   };
 
   const handleUploadCsv = async () => {
+    if (!ready || !canDiscard()) return;
     if (!csvFile) {
       setMsg({ text: 'Please select a CSV file to upload.', type: 'error' });
       return;
@@ -473,16 +491,8 @@ export default function MarksEntry() {
     setUploadingCsv(true);
     setMsg({ text: '', type: '' });
     try {
-      const csvText = await csvFile.text();
-      const firstLine = (csvText.split(/\r?\n/)[0] || '').toLowerCase();
-      const hasExamColumn =
-        firstLine.includes('exam id') ||
-        firstLine.includes('exam_id') ||
-        firstLine.includes('exam name') ||
-        firstLine.includes('exam_name');
-
-      const fallbackExamId =
-        !hasExamColumn && selectedExamId ? Number(selectedExamId) : null;
+      // Restrict interactive imports to the exam visible to the teacher.
+      const fallbackExamId = activeExam.id;
 
       const res = await academicsApi.uploadMarksCsv(
         csvFile,
@@ -533,7 +543,7 @@ export default function MarksEntry() {
           <button
             type="button"
             onClick={handleInitiateSave}
-            disabled={saving || !sessionId || !activeExam || students.length === 0}
+            disabled={busy || !ready || students.length === 0}
             className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition disabled:opacity-50"
           >
             <Save className="w-4 h-4" />
@@ -565,6 +575,9 @@ export default function MarksEntry() {
             <AlertCircle className="w-4 h-4 shrink-0" />
           )}
           <span className="break-words min-w-0">{msg.text}</span>
+          {msg.type === 'error' && <button type="button" className="underline" onClick={() => {
+            if (canDiscard()) setMarksRefreshTick(t => t + 1);
+          }}>Reload marks</button>}
         </div>
       )}
 
@@ -577,7 +590,8 @@ export default function MarksEntry() {
           </label>
           <select
             value={selectedClassId}
-            onChange={(e) => setSelectedClassId(e.target.value)}
+            disabled={busy}
+              onChange={(e) => { if (canDiscard()) setSelectedClassId(e.target.value); }}
             className="mt-1 text-xs font-medium px-3 py-1.5 rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
           >
             {classes.length === 0 && <option value="">No classes available</option>}
@@ -596,7 +610,8 @@ export default function MarksEntry() {
           </label>
           <select
             value={selectedSubjectId}
-            onChange={(e) => setSelectedSubjectId(e.target.value)}
+            disabled={busy}
+              onChange={(e) => { if (canDiscard()) setSelectedSubjectId(e.target.value); }}
             className="mt-1 text-xs font-medium px-3 py-1.5 rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
           >
             {classSubjects.length === 0 && <option value="">No subjects in class</option>}
@@ -616,7 +631,8 @@ export default function MarksEntry() {
           <div className="flex items-center gap-2 mt-1">
             <select
               value={examTypeFilter}
-              onChange={(e) => setExamTypeFilter(e.target.value)}
+              disabled={busy}
+              onChange={(e) => { if (canDiscard()) setExamTypeFilter(e.target.value); }}
               className="text-xs font-medium px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-500"
             >
               <option value="all">All Types</option>
@@ -628,14 +644,14 @@ export default function MarksEntry() {
 
             <select
               value={selectedExamId}
-              onChange={(e) => setSelectedExamId(e.target.value)}
+              disabled={busy}
+              onChange={(e) => { if (canDiscard()) setSelectedExamId(e.target.value); }}
               className="text-xs font-medium px-3 py-1.5 rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 min-w-[200px]"
             >
-              {exams.length === 0 ? (
-                <option value="">No exams created yet</option>
+              {visibleExams.length === 0 ? (
+                <option value="">No matching exams</option>
               ) : (
-                exams
-                  .filter((e) => examTypeFilter === 'all' || e.exam_type === examTypeFilter)
+                visibleExams
                   .map((e) => (
                     <option key={e.id} value={e.id}>
                       [{e.exam_type?.toUpperCase() || 'EXAM'}] {e.name} • Max: {e.max_marks}
@@ -796,7 +812,7 @@ export default function MarksEntry() {
             <button
               type="button"
               onClick={handleUploadDatesheet}
-              disabled={!activeExam || uploadingDatesheet}
+              disabled={busy || !ready}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition disabled:opacity-50"
             >
               <Upload className="w-3.5 h-3.5" />
@@ -815,7 +831,7 @@ export default function MarksEntry() {
           </hgroup>
 
           <p className="text-[11px] text-slate-500">
-            Columns: <code className="font-mono text-slate-700">Admission Number, Exam ID, Score</code> (or Exam Name).
+            Columns: <code className="font-mono text-slate-700">Admission Number, Exam ID, Score, Version</code>. Use the current row version for corrections and 0 for new marks.
           </p>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -846,7 +862,7 @@ export default function MarksEntry() {
             <button
               type="button"
               onClick={handleUploadCsv}
-              disabled={uploadingCsv}
+              disabled={busy || !ready}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm transition disabled:opacity-50"
             >
               <Upload className="w-3.5 h-3.5" />
@@ -893,7 +909,7 @@ export default function MarksEntry() {
                         {student.roll_number || '—'}
                       </td>
                       <td className="py-2.5 px-3 font-mono font-medium text-slate-900">
-                        {student.admission_number}
+                        {student.admission_number} <small>v{existingMarks[student.id]?.version ?? 0}</small>
                       </td>
                       <td className="py-2.5 px-3 font-medium text-slate-800">{student.full_name}</td>
                       <td className="py-2.5 px-3">
@@ -903,7 +919,7 @@ export default function MarksEntry() {
                             step="0.5"
                             min="0"
                             max={activeExam?.max_marks || 100}
-                            disabled={state.is_absent}
+                            disabled={busy || !ready || state.is_absent}
                             placeholder="Blank"
                             value={state.score}
                             onChange={(e) => handleScoreChange(student.id, e.target.value)}
@@ -924,6 +940,7 @@ export default function MarksEntry() {
                         <input
                           type="checkbox"
                           checked={state.is_absent}
+                          disabled={busy || !ready}
                           onChange={(e) => handleAbsentToggle(student.id, e.target.checked)}
                           className="rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
                         />
@@ -933,6 +950,7 @@ export default function MarksEntry() {
                           type="text"
                           placeholder="Optional remarks"
                           value={state.remarks}
+                          disabled={busy || !ready}
                           onChange={(e) => handleRemarksChange(student.id, e.target.value)}
                           className="w-full text-xs px-2 py-1 rounded border border-slate-200"
                         />

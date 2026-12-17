@@ -20,11 +20,13 @@ else:
     # Production PostgreSQL pool tuning: TCP keepalives + recycle before Neon's 5m idle timeout
     engine = create_engine(
         settings.DATABASE_URL,
-        pool_size=5,
-        max_overflow=5,
+        pool_size=settings.DB_POOL_SIZE,
+        max_overflow=settings.DB_MAX_OVERFLOW,
+        pool_timeout=3,
         pool_recycle=240,
         pool_pre_ping=False,
         connect_args={
+            "connect_timeout": 3,
             "keepalives": 1,
             "keepalives_idle": 30,
             "keepalives_interval": 10,

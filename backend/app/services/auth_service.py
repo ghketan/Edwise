@@ -184,6 +184,7 @@ def create_user_tokens(
         "student_id": student_id,
         "teacher_id": teacher_id,
         "tv": user.token_version or 0,
+        "staff_mfa": bool(user.mfa_secret and settings.school_mode),
         "auth_time": issued,
         "sid": sid,
     }
@@ -311,6 +312,10 @@ def refresh_user_token(db: Session, refresh_token_str: str) -> Token:
     )
     if not user:
         raise UnauthorizedError("Invalid or expired refresh token")
+    if settings.school_mode and user.role != UserRole.STUDENT and (
+        not user.mfa_secret or payload.get("staff_mfa") is not True
+    ):
+        raise UnauthorizedError("Staff sign-in required")
     if token_version != (user.token_version or 0):
         raise UnauthorizedError("Session expired. Please sign in again.")
 

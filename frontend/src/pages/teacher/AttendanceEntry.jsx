@@ -34,6 +34,11 @@ export default function AttendanceEntry() {
   const [saveStatus, setSaveStatus] = useState(null); // { time, count, unsaved }
   const [error, setError] = useState('');
 
+  const [reload, setReload] = useState(0);
+  const [changed, setChanged] = useState({});
+  const [noteChanges, setNoteChanges] = useState({});
+  const [versions, setVersions] = useState({});
+  const [bulk, setBulk] = useState(false);
   const currentTeacherId = teacherId || teacherProfile?.id;
   const sessionId = activeSession?.id ?? null;
   const selectionKey =
@@ -105,19 +110,25 @@ export default function AttendanceEntry() {
   // When class changes, fetch subjects configured for this class
   useEffect(() => {
     if (!selectedClassId) return;
+    let stale = false;
+    setClassSubjects([]);
     institutionApi
       .getClassSubjects(selectedClassId)
       .then((subs) => {
-        setClassSubjects(Array.isArray(subs) ? subs : []);
+        if (stale) return;
+        const assigned = scopes.filter(s => String(s.class_id) === selectedClassId);
+        setClassSubjects((subs || []).filter(s => isAdmin || assigned.some(a => a.subject_id === s.id)));
       })
       .catch(() => {
+        if (stale) return;
         // Fallback: filter from scopes
         const scopeSubs = scopes
           .filter((s) => String(s.class_id) === String(selectedClassId))
           .map((s) => ({ id: s.subject_id, name: `Subject #${s.subject_id}`, code: `SUB${s.subject_id}` }));
         setClassSubjects(scopeSubs);
       });
-  }, [selectedClassId, scopes]);
+    return () => { stale = true; };
+  }, [selectedClassId, scopes, isAdmin]);
 
   // When class, subject, date, or session changes, cancel prior loads and load only the active selection
   useEffect(() => {
@@ -137,6 +148,11 @@ export default function AttendanceEntry() {
     const requestSelectionKey = selectionKey;
 
     setLoadedSelectionKey(null);
+    setChanged({});
+    setNoteChanges({});
+    setBulk(false);
+    setEditReason('');
+    setStudents([]);
     setLoading(true);
     setError('');
     setEntries({});
@@ -166,27 +182,28 @@ export default function AttendanceEntry() {
 
     Promise.all([
       institutionApi.getStudents(selectedClassId, undefined, { signal: controller.signal }),
-      academicsApi.getAttendance(params, { signal: controller.signal }).catch((err) => {
-        if (isAbortError(err)) throw err;
-        return [];
-      }),
+      academicsApi.getAttendance(params, { signal: controller.signal }),
     ])
       .then(([stuList, attList]) => {
         if (!isCurrentLoad()) return;
-        setStudents(stuList || []);
+        if (!Array.isArray(stuList) || !Array.isArray(attList)) throw new Error('Invalid register');
+        setStudents(stuList);
+        const versionMap = {};
         const map = {};
         const noteMap = {};
         let lastUpdated = null;
         if (Array.isArray(attList)) {
           attList.forEach((a) => {
-            // In full-day mode, if student is absent in any subject, reflect it
-            if (!map[a.student_id] || a.status === 'absent') {
-              map[a.student_id] = a.status;
-            }
-            if (a.notes) noteMap[a.student_id] = a.notes;
+            const id = a.student_id;
+            versionMap[id] ??= {};
+            versionMap[id][a.subject_id] = a.version;
+            map[id] = map[id] && map[id] !== a.status ? 'mixed' : a.status;
+            if (!(id in noteMap)) noteMap[id] = a.notes || '';
+            else if (noteMap[id] !== (a.notes || '')) noteMap[id] = '';
             if (a.updated_at) lastUpdated = a.updated_at;
           });
         }
+        setVersions(versionMap);
         setEntries(map);
         setNotes(noteMap);
         setSaveStatus({
@@ -211,12 +228,13 @@ export default function AttendanceEntry() {
     return () => {
       controller.abort();
     };
-  }, [selectionKey, sessionId, selectedClassId, selectedSubjectId, date]);
+  }, [selectionKey, sessionId, selectedClassId, selectedSubjectId, date, reload]);
 
-  const isSelectionLoaded = Boolean(selectionKey && loadedSelectionKey === selectionKey && !loading);
+  const isSelectionLoaded = Boolean(selectionKey && loadedSelectionKey === selectionKey && !loading && !saving);
 
   const handleStatusChange = (studentId, status) => {
     if (!isSelectionLoaded) return;
+    setChanged(prev => ({ ...prev, [studentId]: true }));
     setEntries((prev) => ({ ...prev, [studentId]: status }));
     setSaveStatus((prev) => ({ ...prev, unsaved: true }));
   };
@@ -227,6 +245,8 @@ export default function AttendanceEntry() {
     students.forEach((s) => {
       updated[s.id] = status;
     });
+    setBulk(true);
+    setChanged(updated);
     setEntries(updated);
     setSaveStatus((prev) => ({ ...prev, unsaved: true }));
   };
@@ -240,21 +260,26 @@ export default function AttendanceEntry() {
 
     // Transform entries into array (API-001)
     const entryList = Object.entries(entries)
-      .filter(([_, status]) => Boolean(status))
+      .filter(([id, status]) => changed[id] && status && status !== 'mixed')
       .map(([stuId, status]) => ({
         student_id: parseInt(stuId, 10),
         status: status,
-        notes: notes[stuId] || null,
+        expected_versions: versions[stuId] || {},
+        ...(noteChanges[stuId] ? { notes: notes[stuId] || null } : {}),
       }));
 
     if (entryList.length === 0) {
-      setError('Please record attendance status (Present, Absent, Late, or Excused) for at least one student.');
+      setError('Select a status for at least one student before saving.');
       setSaving(false);
       return;
     }
 
     try {
       const isFullDay = selectedSubjectId === 'all';
+      if (isFullDay && (!classSubjects.length || !window.confirm(
+        (bulk ? 'Bulk update' : 'Update') + ' for ' + entryList.length + ' student(s) across ' +
+        classSubjects.map(s => s.name).join(', ') + '? This replaces individual subject statuses.'
+      ))) return;
       const targetSubId = isFullDay ? null : parseInt(selectedSubjectId, 10);
 
       const res = await academicsApi.saveAttendance({
@@ -264,11 +289,12 @@ export default function AttendanceEntry() {
         is_full_day: isFullDay,
         date: date,
         entries: entryList,
-        records: entryList, // sent for compatibility
+
         reason: editReason.trim() || undefined,
       });
 
       if (latestSelectionKeyRef.current === saveSelectionKey) {
+        setReload(n => n + 1);
         setSaveStatus({
           time: `Saved just now (${res.saved_count || entryList.length} records)`,
           count: res.saved_count || entryList.length,
@@ -334,6 +360,9 @@ export default function AttendanceEntry() {
         <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center gap-2">
           <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
           <span>{error}</span>
+          <button className="underline" type="button" onClick={() => {
+            if (!saveStatus?.unsaved || window.confirm('Discard changes and reload attendance?')) setReload(n => n + 1);
+          }}>Retry load</button>
         </div>
       )}
 
@@ -347,7 +376,7 @@ export default function AttendanceEntry() {
             </label>
             <select
               value={selectedClassId}
-              onChange={(e) => setSelectedClassId(e.target.value)}
+              onChange={(e) => { setSelectedClassId(e.target.value); setSelectedSubjectId('all'); }}
               className="mt-1 text-xs font-medium px-3 py-1.5 rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
             >
               {classes.length === 0 && <option value="">No classes available</option>}
@@ -483,8 +512,10 @@ export default function AttendanceEntry() {
                       </td>
                       <td className="py-2.5 px-4">
                         <div className="flex justify-center gap-1.5">
+                          {currentStatus === 'mixed' && <span>Mixed</span>}
                           {['present', 'absent', 'late', 'excused'].map((st) => (
                             <button
+                              disabled={!isSelectionLoaded}
                               key={st}
                               type="button"
                               onClick={() => handleStatusChange(student.id, st)}
@@ -508,9 +539,12 @@ export default function AttendanceEntry() {
                       <td className="py-2.5 px-4">
                         <input
                           type="text"
+                          disabled={!isSelectionLoaded || !currentStatus || currentStatus === 'mixed'}
                           value={notes[student.id] || ''}
                           onChange={(e) => {
                             const val = e.target.value;
+                            setChanged(prev => ({ ...prev, [student.id]: true }));
+                            setNoteChanges(prev => ({ ...prev, [student.id]: true }));
                             setNotes((prev) => ({ ...prev, [student.id]: val }));
                             setSaveStatus((prev) => ({ ...prev, unsaved: true }));
                           }}

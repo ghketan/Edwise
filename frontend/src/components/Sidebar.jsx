@@ -1,3 +1,4 @@
+import { showModels } from '../features';
 import React from 'react';
 import { NavLink } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
@@ -44,7 +45,7 @@ export default function Sidebar() {
 
   const links =
     role === 'ADMINISTRATOR'
-      ? adminLinks
+      ? adminLinks.filter(link => showModels || !['/admin/models', '/admin/rules'].includes(link.to))
       : role === 'TEACHER'
       ? teacherLinks
       : studentLinks;
@@ -79,19 +80,7 @@ export default function Sidebar() {
         </nav>
       </div>
 
-      <div className="hidden md:flex flex-col gap-2 p-3 bg-white/5 rounded-xl border border-white/10 text-[11px] text-slate-300 mt-6">
-        <div className="flex items-center justify-between">
-          <span className="text-[10px] uppercase font-bold text-secondary-fixed tracking-wider">
-            Network Engine
-          </span>
-          <span className="w-2 h-2 rounded-full bg-status-emerald-text shadow-[0_0_8px_rgba(4,120,87,0.8)]"></span>
-        </div>
-        <p className="text-slate-300 font-medium">ML Models Active</p>
-        <div className="flex items-center gap-1.5 text-[10px] text-slate-400">
-          <Activity className="w-3 h-3 text-secondary-fixed" />
-          <span>BOLA Guard Active</span>
-        </div>
-      </div>
+      {showModels && <p className="text-xs text-slate-300">Demonstration models enabled</p>}
     </aside>
   );
 }

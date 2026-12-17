@@ -26,7 +26,7 @@ export default function NoticeBoardCard({ announcements = [] }) {
       ) : (
         <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
           {announcements.map((item) => {
-            const isHigh = item.priority === 'urgent' || item.priority === 'high';
+            const isHigh = ['urgent', 'high'].includes(item.priority?.toLowerCase());
             return (
               <div
                 key={item.id}
@@ -56,11 +56,11 @@ export default function NoticeBoardCard({ announcements = [] }) {
                 <div className="mt-2.5 pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[10px] text-outline font-mono">
                   <span className="inline-flex items-center gap-1 font-sans">
                     <Tag className="w-3 h-3 text-secondary" />
-                    {item.target_class_name || 'All Classes'}
+                    {item.class_name || 'All Classes'}
                   </span>
                   <span className="inline-flex items-center gap-1 font-sans">
                     <User className="w-3 h-3 text-primary" />
-                    {item.author_name || 'Administration'}
+                    {item.teacher_name || 'Administration'}
                   </span>
                 </div>
               </div>

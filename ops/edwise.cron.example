@@ -1,0 +1,4 @@
+# Install under the operator account after configuring libpq, encrypted storage and alerting.
+# Run on a separate backup host or a persistent operations worker.
+10 1 * * * cd /srv/edwise && .venv/bin/python scripts/backup.py /mnt/edwise-backups
+30 2 * * * cd /srv/edwise && .venv/bin/python -m backend.scripts.maintenance --apply

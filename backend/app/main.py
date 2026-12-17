@@ -1,3 +1,4 @@
+import anyio
 import os
 import re
 import uuid
@@ -13,6 +14,7 @@ from backend.app.core.database import Base, engine
 from backend.app.core.exceptions import EdwiseException
 from backend.app.core.logging import logger, request_id_ctx, setup_logging, user_id_ctx
 from backend.app.core.migrations import migrate_database
+from backend.app.core.operations import LimitStream, RequestMetrics, metrics, ready, validate_school
 from backend.app.core.rate_limit import (
     RateLimitExceeded,
     configure_rate_limit_store,
@@ -25,6 +27,7 @@ from backend.app.core.schema_upgrades import ensure_schema_upgrades
 async def lifespan(app: FastAPI):
     # Setup structured logging
     setup_logging()
+    validate_school()
     logger.info("Initializing EDWISE API application...")
 
     if settings.is_production and settings.TRUSTED_PROXY_HOPS == 0:
@@ -105,6 +108,9 @@ def _apply_security_headers(response, path: str) -> None:
 # Request pipeline: request id, size guard, security headers, safe 500s (D-014, R-017, H-01).
 # NOTE: registered BEFORE CORSMiddleware so CORS stays the outermost layer and error responses
 # (413/500) still carry CORS headers the browser can read.
+app.add_middleware(LimitStream)
+
+
 @app.middleware("http")
 async def request_pipeline_middleware(request: Request, call_next):
     raw_id = request.headers.get("X-Request-ID", "")
@@ -168,6 +174,9 @@ app.add_middleware(
 )
 
 
+app.add_middleware(RequestMetrics)
+
+
 # Request Validation Error Handler (stripping sensitive 'input' fields per R-017)
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
@@ -214,6 +223,19 @@ os.makedirs(uploads_dir, exist_ok=True)
 
 # Include API v1 Router
 app.include_router(api_router, prefix=settings.API_V1_STR)
+
+
+app.add_api_route("/metrics", metrics, methods=["GET"], include_in_schema=False)
+
+
+@app.get("/ready", include_in_schema=False)
+async def readiness():
+    try:
+        with anyio.fail_after(4):
+            await anyio.to_thread.run_sync(ready, abandon_on_cancel=True)
+    except Exception:
+        return JSONResponse({"status": "unavailable"}, status_code=503)
+    return {"status": "ready"}
 
 
 @app.get("/health", tags=["System"])

@@ -1,3 +1,4 @@
+import { showModels } from './features';
 import React, { Suspense, lazy, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, Outlet } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -133,8 +134,10 @@ export default function App() {
                   <Route path="/admin/users" element={<UserManagement />} />
                   <Route path="/admin/setup" element={<SetupClasses />} />
                   <Route path="/admin/roster" element={<RosterImport />} />
+                  {showModels && <>
                   <Route path="/admin/rules" element={<RecommendationRules />} />
                   <Route path="/admin/models" element={<ModelRegistry />} />
+                  </>}
                   <Route path="/admin/audit" element={<AuditLogs />} />
                 </Route>
 

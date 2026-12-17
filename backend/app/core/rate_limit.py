@@ -275,7 +275,8 @@ class RedisRateLimitStore:
     def __init__(self, redis_url: str, key_prefix: str = "edwise:rl", clock: Callable[[], float] = time.time):
         import redis  # optional dependency, only imported when redis backend is explicitly chosen
 
-        self._client = redis.Redis.from_url(redis_url, decode_responses=True)
+        self._client = redis.Redis.from_url(redis_url, decode_responses=True, socket_connect_timeout=2, socket_timeout=2)
+        self._client.ping()
         self._prefix = key_prefix
         self._clock = clock
         self._check_and_hit_script = self._client.register_script(self._LUA_CHECK_AND_HIT)

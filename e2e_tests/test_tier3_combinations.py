@@ -189,7 +189,7 @@ def test_T3_04_bulk_csv_marks_updates_student_dashboard_and_badges(
     with page.expect_response(lambda r: f"/api/v1/analytics/student-badges/{STUDENT_1_ID}" in r.url and r.status == 200) as b_resp:
         ui_login(page, stack.frontend_url, *STUDENT_1_CREDS, expected_url_part="/student")
     badges = {b["title"]: b["unlocked"] for b in b_resp.value.json()["badges"]}
-    assert badges["Top Performer"] is True and badges["Subject Ace"] is True
+    assert badges["High Achiever"] is True and badges["Subject Ace"] is True
     expect(page.get_by_text("100", exact=False).first).to_be_visible()
 
 
@@ -374,8 +374,9 @@ def test_T3_10_low_attendance_goal_and_mirrored_what_if_high_risk(
     sliders = page.locator('input[type="range"]')
     with page.expect_response(lambda r: "/api/v1/ml/predict-live" in r.url and r.status == 200) as r_info:
         _set_range_slider(sliders.nth(3), 50)
-    assert r_info.value.json()["risk_level"] == "High Risk"
-    expect(page.get_by_text("High Risk", exact=False).first).to_be_visible()
+    assert r_info.value.json()["risk_level"] is None
+    expect(page.get_by_text("Simulated Forecast", exact=False).first).to_be_visible(timeout=10000)
+    expect(page.get_by_text(re.compile(r"(Low|Medium|High) Risk"))).to_have_count(0)
 
 
 @pytest.mark.browser
@@ -454,7 +455,7 @@ def test_T3_13_marks_csv_elevation_promotes_student_rank_and_badges(
         headers=admin_h,
     ).json()
     by_title = {b["title"]: b["unlocked"] for b in badges["badges"]}
-    assert by_title["Top Performer"] is True or badges["rank"] <= 3
+    assert by_title["High Achiever"] is True and badges["rank"] is None
     assert by_title["Subject Ace"] is True
 
 
@@ -578,8 +579,9 @@ def test_T3_19_student_roster_claim_ui_then_login_and_attendance_goal(
     page.goto(f"{stack.frontend_url}/login", wait_until="domcontentloaded")
     page.get_by_role("button", name="Claim Student Roster").click()
     page.get_by_placeholder("e.g. STU1003").fill("STU1003")
+    page.locator("#claim-code").fill("DEMO-CLAIM")
     page.get_by_placeholder("Minimum 8 characters").fill("ClaimPass@123")
-    with page.expect_response(lambda r: "/api/v1/auth/register-student" in r.url and r.status == 202):
+    with page.expect_response(lambda r: "/api/v1/auth/register-student" in r.url and r.status == 201):
         page.get_by_role("button", name="Claim Student Record").click()
 
     page.get_by_role("button", name="Sign In", exact=True).click()

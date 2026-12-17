@@ -1,3 +1,4 @@
+import { showModels } from '../features';
 import React from 'react';
 import { Info, ShieldAlert } from 'lucide-react';
 
@@ -7,6 +8,7 @@ export default function TruthBanner({
   isSynthetic = true,
   className = '',
 }) {
+  if (!showModels) return null;
   return (
     <div
       className={`rounded-2xl border border-amber-200/80 dark:border-amber-900/60 bg-status-amber-bg/90 dark:bg-amber-950/40 backdrop-blur-md p-4 text-amber-900 dark:text-amber-200 shadow-sm ${className}`}

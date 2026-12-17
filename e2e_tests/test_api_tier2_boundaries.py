@@ -488,11 +488,8 @@ def test_T2_F5_01_empty_class_zero_marks_fallback(
         params={"session_id": SESSION_ID},
         headers=admin_headers,
     )
-    assert resp.status_code == 200, resp.text
-    data = resp.json()
-    assert data["focus_subject"] == "Mathematics"
-    assert data["avg_score"] == 68.0
-    assert len(data["weekly_schedule"]) == 3
+    assert resp.status_code == 422, resp.text
+    assert "No marks" in resp.json()["detail"]
 
 
 def test_T2_F5_02_ai_lesson_plan_rbac_student_403_unauth_401(
@@ -568,8 +565,8 @@ def test_T2_F5_04_absent_only_marks_no_zerodivision(
         params={"session_id": SESSION_ID},
         headers=admin_headers,
     )
-    assert resp.status_code == 200, resp.text
-    assert len(resp.json()["weekly_schedule"]) == 3
+    assert resp.status_code == 422, resp.text
+    assert "No marks" in resp.json()["detail"]
 
 
 def test_T2_F5_05_missing_session_id_returns_422(
@@ -726,7 +723,7 @@ def test_T2_F7_02_predict_live_extreme_zero_and_hundred_clamping(
     for k in ("rf_prediction", "xgb_prediction", "linear_prediction", "active_prediction"):
         assert 0.0 <= z[k] <= 100.0
     assert 0.5 <= z["recommended_study_hours"] <= 4.0
-    assert z["risk_level"] == "High Risk"
+    assert z["risk_level"] is None
 
     full_resp = api_client.post(
         "/api/v1/ml/predict-live",
@@ -745,7 +742,7 @@ def test_T2_F7_02_predict_live_extreme_zero_and_hundred_clamping(
     for k in ("rf_prediction", "xgb_prediction", "linear_prediction", "active_prediction"):
         assert 0.0 <= f[k] <= 100.0
     assert 0.5 <= f["recommended_study_hours"] <= 4.0
-    assert f["risk_level"] == "Low Risk"
+    assert f["risk_level"] is None
 
 
 def test_T2_F7_03_predict_live_invalid_types_rejected(
@@ -809,7 +806,7 @@ def test_T2_F8_01_zero_history_student_does_not_falsely_unlock_performance_badge
     )
     assert resp.status_code == 200, resp.text
     by_title = {b["title"]: b["unlocked"] for b in resp.json()["badges"]}
-    assert by_title["Top Performer"] is False
+    assert by_title["High Achiever"] is False
     assert by_title["Attendance Champ"] is False
     assert by_title["Subject Ace"] is False
     assert by_title["All-Rounder"] is False

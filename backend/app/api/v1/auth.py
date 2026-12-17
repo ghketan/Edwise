@@ -14,6 +14,7 @@ from backend.app.core.rate_limit import (
     REGISTER_REQUESTS_PER_IP,
     sanitize_forwarded_for,
 )
+from backend.app.core.mfa import verify_staff_factor
 from backend.app.models.user import User
 from backend.app.schemas.auth import (
     ChangePasswordRequest,
@@ -54,7 +55,7 @@ def login(request: LoginRequest, http_req: Request, db: Session = Depends(get_db
     LOGIN_FAILS_PER_IP.check(limit_ip)
 
     user = authenticate_user(db, request.username, request.password)
-    if not user:
+    if not user or not verify_staff_factor(db, user, request.otp):
         LOGIN_FAILS_PER_PAIR.hit(pair_key)
         LOGIN_FAILS_PER_IP.hit(limit_ip)
         log_security_event("login_failed", ip, request.username, xff=sanitize_forwarded_for(http_req.headers.get("x-forwarded-for")))
