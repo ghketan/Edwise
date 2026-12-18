@@ -1163,7 +1163,8 @@ def test_T2_F21_01_unauthenticated_protected_routes_redirect_to_login(
     page, _ = page_with_watcher
     for route in ("/student", "/teacher", "/admin", "/admin/models", "/teacher/marks"):
         page.goto(f"{frontend_url}{route}", wait_until="domcontentloaded")
-        expect(page).to_have_url(re.compile(r"/login"), timeout=10000)
+        expect(page).to_have_url(f"{frontend_url}/login", timeout=10000)
+        expect(page.get_by_role("button", name="Sign In to Portal")).to_be_visible(timeout=15000)
 
 
 def test_T2_F21_02_cross_role_route_guards_redirect_cleanly(
@@ -1171,24 +1172,20 @@ def test_T2_F21_02_cross_role_route_guards_redirect_cleanly(
     frontend_url: str,
 ) -> None:
     page, _ = page_with_watcher
+    forecast = page.get_by_text("Simulated Forecast", exact=False)
     ui_login(page, frontend_url, *STUDENT_1_CREDS, expected_url_part="/student")
+    expect(forecast).to_be_visible(timeout=15000)
     for forbidden in ("/teacher", "/admin", "/admin/models"):
         page.goto(f"{frontend_url}{forbidden}", wait_until="domcontentloaded")
-        expect(page).to_have_url(re.compile(r"/student"), timeout=10000)
-        try:
-            page.wait_for_load_state("networkidle", timeout=5000)
-        except Exception:
-            pass
+        expect(page).to_have_url(f"{frontend_url}/student", timeout=10000)
+        expect(forecast).to_be_visible(timeout=15000)
     ui_logout(page)
 
     ui_login(page, frontend_url, *TEACHER_SARAH_CREDS, expected_url_part="/teacher")
     for forbidden in ("/student", "/admin", "/admin/models"):
         page.goto(f"{frontend_url}{forbidden}", wait_until="domcontentloaded")
-        expect(page).to_have_url(re.compile(r"/teacher"), timeout=10000)
-        try:
-            page.wait_for_load_state("networkidle", timeout=5000)
-        except Exception:
-            pass
+        expect(page).to_have_url(f"{frontend_url}/teacher", timeout=10000)
+        expect(page.get_by_role("heading", name=re.compile(r"Welcome, "))).to_be_visible(timeout=15000)
 
 
 def test_T2_F21_03_unknown_route_redirects_by_auth_state(
@@ -1201,9 +1198,11 @@ def test_T2_F21_03_unknown_route_redirects_by_auth_state(
     expect(page.get_by_role("button", name="Sign In to Portal")).to_be_visible(timeout=15000)
 
     ui_login(page, frontend_url, *STUDENT_1_CREDS, expected_url_part="/student")
+    forecast = page.get_by_text("Simulated Forecast", exact=False)
+    expect(forecast).to_be_visible(timeout=15000)
     page.goto(f"{frontend_url}/nonexistent/page/xyz", wait_until="domcontentloaded")
     expect(page).to_have_url(f"{frontend_url}/student", timeout=10000)
-    expect(page.locator("#doubt-subject-select")).to_be_visible(timeout=15000)
+    expect(forecast).to_be_visible(timeout=15000)
 
 
 def test_T2_F21_04_nested_routes_survive_reload_and_history_navigation(

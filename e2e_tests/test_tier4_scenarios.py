@@ -246,11 +246,8 @@ def test_T4_04_role_based_security_and_boundary_stress_journey(
     assert c.get("/api/v1/doubts", params={"session_id": SESSION_ID}).status_code == 401
     assert c.get("/api/v1/ml/models").status_code == 401
     page.goto(f"{stack.frontend_url}/admin/models", wait_until="domcontentloaded")
-    expect(page).to_have_url(re.compile(r"/login"), timeout=10000)
-    try:
-        page.wait_for_load_state("networkidle", timeout=5000)
-    except Exception:
-        pass
+    expect(page).to_have_url(f"{stack.frontend_url}/login", timeout=10000)
+    expect(page.get_by_role("button", name="Sign In to Portal")).to_be_visible(timeout=15000)
 
     # 2. Student RBAC API & UI
     stu_h = auth_headers_for(c, STUDENT_1_CREDS)
