@@ -164,8 +164,8 @@ export const academicsApi = {
   },
 
   // Assignments
-  getAssignments: async (params) => {
-    const res = await api.get('/assignments', { params });
+  getAssignments: async (params, config = {}) => {
+    const res = await api.get('/assignments', { ...config, params });
     return res.data;
   },
   createAssignment: async (data) => {
@@ -186,8 +186,8 @@ export const academicsApi = {
     });
     return res.data;
   },
-  getSubmissions: async (assignmentId) => {
-    const res = await api.get(`/assignments/${assignmentId}/submissions`);
+  getSubmissions: async (assignmentId, config = {}) => {
+    const res = await api.get(`/assignments/${assignmentId}/submissions`, config);
     return res.data;
   },
   gradeSubmission: async (submissionId, data) => {

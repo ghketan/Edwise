@@ -15,53 +15,62 @@ export default function StudentAssignments() {
   const [selectedFile, setSelectedFile] = useState(null);
   const fileInputRef = useRef(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [msg, setMsg] = useState({ text: '', type: '' });
 
   const currentStudentId = studentId || studentProfile?.id;
   const currentClassId = studentProfile?.class_id;
+  const sessionId = activeSession?.id;
 
   useEffect(() => {
-    if (currentStudentId) {
-      loadAssignments();
-    }
-  }, [currentStudentId, currentClassId, activeSession]);
-
-  const loadAssignments = async () => {
+    if (!currentStudentId) return;
+    const controller = new AbortController();
+    const { signal } = controller;
     setLoading(true);
-    try {
-      const sessionId = activeSession?.id;
-      const list = await academicsApi.getAssignments({
-        session_id: sessionId,
-        class_id: currentClassId,
-      });
-      const asgList = Array.isArray(list) ? list : [];
-      setAssignments(asgList);
+    setLoadError('');
+    setAssignments([]);
+    setActiveAssign(null);
+    setSubmissions({});
 
-      // Check existing submissions for each assignment
-      const subMap = {};
-      await Promise.all(
-        asgList.map(async (a) => {
-          try {
-            const subs = await academicsApi.getSubmissions(a.id);
-            if (Array.isArray(subs) && subs.length > 0) {
-              // For student, backend returns only student's own submission
-              const mine = subs.find((s) => s.student_id === currentStudentId) || subs[0];
-              if (mine) subMap[a.id] = mine;
+    async function loadAssignments() {
+      try {
+        const list = await academicsApi.getAssignments({
+          session_id: sessionId,
+          class_id: currentClassId,
+        }, { signal });
+        if (signal.aborted) return;
+        const asgList = Array.isArray(list) ? list : [];
+
+        const subMap = {};
+        await Promise.all(
+          asgList.map(async (a) => {
+            try {
+              const subs = await academicsApi.getSubmissions(a.id, { signal });
+              if (Array.isArray(subs) && subs.length > 0) {
+                const mine = subs.find((s) => s.student_id === currentStudentId) || subs[0];
+                if (mine) subMap[a.id] = mine;
+              }
+            } catch {
+              // Keep the assignment visible even if its submissions could not be loaded.
             }
-          } catch (e) {
-            // Out of scope / no submissions
-          }
-        })
-      );
-      setSubmissions(subMap);
-      if (asgList.length > 0) setActiveAssign(asgList[0]);
-    } catch (err) {
-      console.error('Failed to load assignments:', err);
-    } finally {
-      setLoading(false);
+          })
+        );
+        if (signal.aborted) return;
+        setAssignments(asgList);
+        setSubmissions(subMap);
+        setActiveAssign(asgList[0] ?? null);
+      } catch (err) {
+        if (!signal.aborted && err?.code !== 'ERR_CANCELED') {
+          setLoadError(extractApiError(err, 'Failed to load assignments.'));
+        }
+      } finally {
+        if (!signal.aborted) setLoading(false);
+      }
     }
-  };
+    loadAssignments();
+    return () => controller.abort();
+  }, [currentStudentId, currentClassId, sessionId]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -136,7 +145,11 @@ export default function StudentAssignments() {
             Your Coursework ({assignments.length})
           </h2>
           <div className="space-y-2">
-            {assignments.length === 0 ? (
+            {loading ? (
+              <p className="text-xs text-slate-400 py-6 text-center" role="status">Loading assignments…</p>
+            ) : loadError ? (
+              <p className="text-xs text-rose-700 py-6 text-center" role="alert">{loadError}</p>
+            ) : assignments.length === 0 ? (
               <p className="text-xs text-slate-400 py-6 text-center">No assignments assigned.</p>
             ) : (
               assignments.map((a) => {
