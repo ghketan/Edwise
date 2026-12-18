@@ -28,7 +28,28 @@ The following results use synthetic data in the working tree based on 5220b9b. T
 | Recovery exercise | PostgreSQL 16.11 clients restored a synthetic database in 0.94 seconds. Counts were 5 users, 12 marks, 84 attendance records, one audit entry and one file. Academic rows, audit entries and file bytes matched the source. This time excludes provisioning, cutover and reconciliation |
 | Security and workflow | npm audit and pip-audit reported no known advisories. Bandit passed the medium-or-higher threshold. Actionlint 1.7.7 with ShellCheck passed locally |
 
-The [hosted run on 5220b9b](https://github.com/ghketan/Edwise/actions/runs/50103797699) passed the backend, frontend, secrets, browser and image stack jobs. It failed workflow lint and the PostgreSQL restore rehearsal. The working tree groups shell redirects and selects matching PostgreSQL 16 tools. Require a new green run on the release commit, including the expanded browser job. Docker was unavailable locally.
+The [first hosted run](https://github.com/ghketan/Edwise/actions/runs/50103797699) failed workflow lint and the PostgreSQL restore rehearsal. The workflow now groups shell redirects and selects PostgreSQL 16 clients. The [follow-up run](https://github.com/ghketan/Edwise/actions/runs/50148060966) passed those jobs and built and started the school Docker stack. Its remaining browser failure came from a navigation interrupting a demo forecast request. The updated test waits for the dashboard to render before changing routes.
+
+### School-mode rehearsal
+
+The API ran locally in school mode with synthetic data on PostgreSQL 16. Each staff account signed in with MFA and had a separate class of 30 pupils. Six rounds mixed attendance saves, CSV imports and Excel exports. Timings include HTTP response bodies and exclude sign-in.
+
+| Measurement | 12 concurrent staff | 18 concurrent staff |
+| --- | ---: | ---: |
+| Successful requests | 72 of 72 | 108 of 108 |
+| Attendance p95 | 1,023 ms | 1,606 ms |
+| CSV import p95 | 1,013 ms | 1,613 ms |
+| Excel export p95 | 1,137 ms | 1,667 ms |
+| Attendance and mark rows reconciled | 1,440 and 360 | 2,160 and 540 |
+| Peak checked-out database connections | 10 of 10 | 10 of 10 |
+| Peak process working set | 170 MiB | 173 MiB |
+
+The API and load driver shared a process. Memory figures exclude PostgreSQL. Both runs used the full connection pool. Repeat the rehearsal on school staging to measure proxy latency, connection wait and the hosting memory budget.
+
+- **Database outage** — The health check stayed at HTTP 200 while readiness returned 503. Readiness returned to 200 after PostgreSQL restarted.
+- **Recovery and rollback** — A restore containing three staff accounts, academic and audit rows and a stored datesheet completed in 0.67 seconds. The previous backend source at 5220b9b and the current backend both opened the restored database and passed MFA, file authorization, marks, attendance and Excel export checks. Time excludes provisioning and cutover. Rehearse the deployed image rollback and point-in-time recovery on staging.
+- **Built frontend** — Administrator and teacher desktop journeys and a student journey at 390 pixels wide passed against the school-mode API. The teacher saved a mark and attendance. Both values were reconciled in PostgreSQL.
+- **Alerting** — Promtool validated all seven rules and synthetic firing and recovery tests. A local receiver received both the outage notification and its resolution. External delivery and acknowledgment by the school's on-call owner remain open.
 
 ## Original assessment
 

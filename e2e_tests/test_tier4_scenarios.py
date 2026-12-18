@@ -282,13 +282,15 @@ def test_T4_04_role_based_security_and_boundary_stress_journey(
         headers=sarah_h,
     ).status_code in (400, 422)
 
+    forecast = page.get_by_text("Simulated Forecast", exact=False)
     ui_login(page, stack.frontend_url, *STUDENT_1_CREDS, expected_url_part="/student")
+    # The demo dashboard starts a prediction after a debounce. Let it complete
+    # before leaving the page so navigation cannot cancel an in-flight request.
+    expect(forecast).to_be_visible(timeout=15000)
+    expect(page.get_by_text(sarah_ann["title"], exact=True)).to_be_visible()
     page.goto(f"{stack.frontend_url}/teacher", wait_until="domcontentloaded")
-    expect(page).to_have_url(re.compile(r"/student"), timeout=10000)
-    try:
-        page.wait_for_load_state("networkidle", timeout=5000)
-    except Exception:
-        pass
+    expect(page).to_have_url(f"{stack.frontend_url}/student", timeout=10000)
+    expect(forecast).to_be_visible(timeout=15000)
 
 
 @pytest.mark.browser
