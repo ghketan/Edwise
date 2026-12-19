@@ -55,6 +55,21 @@ See the [R2 security reference](https://developers.cloudflare.com/r2/reference/d
 
 ## Exercise external alerts
 
-Keep the Prometheus scrape private and use its bearer credential. Probe the staging API's HTTPS `/ready` endpoint and configure the scrape job as `edwise-ready` so the [existing rules](../alerts.yml) use the correct signal. Configure Alertmanager with a separate staging route, a receiver for the chosen channel and resolved notifications enabled. For Discord, use the native `discord_configs` receiver and `webhook_url_file` from the secret store. An email recipient instead needs an authorized outgoing mail provider.
+Use the separate [Cloudflare Worker](alert-receiver/) to display delivered alerts in the private Workers Logs dashboard. The public HTTPS receiver accepts only authenticated staging webhooks. It records the alert name, firing or resolved state, and timestamps. Credentials, annotations and host labels stay out of its logs. Deploy the staging Worker after signing into the intended Cloudflare account and set a random `ALERT_RECEIVER_TOKEN` through Workers Secrets. The Worker refuses delivery until this secret is set.
 
-Cause a controlled outage of the synthetic staging readiness probe, wait for `EdwiseUnavailable`, then recover it. Confirm both notifications arrived at the selected external recipient with the staging identifier and matching incident times. Keep the webhook destination and credentials out of the evidence. A local receiver or a successful webhook HTTP response alone does not show that the real recipient received the alert. See [Alertmanager receiver configuration](https://prometheus.io/docs/alerting/latest/configuration/).
+Keep the Prometheus scrape private and use its bearer credential. Probe the staging API's HTTPS `/ready` endpoint and name the probe scrape job `edwise-ready` so the [existing rules](../alerts.yml) use the correct signal. Set `global.external_labels.edwise_environment=edwise-synthetic-staging` on the staging Prometheus instance.
+
+Add a dedicated resolved-enabled webhook receiver on the staging Alertmanager. Replace the host with the actual Worker hostname and mount the matching token in a file readable by Alertmanager.
+
+```yaml
+receivers:
+  - name: edwise-staging-worker
+    webhook_configs:
+      - url: https://staging-alert-worker.example.invalid/alerts
+        send_resolved: true
+        http_config:
+          authorization:
+            credentials_file: /run/secrets/edwise-staging-alert-receiver
+```
+
+Route only the staging label to this receiver. Induce and recover a controlled outage of the synthetic staging readiness probe. In Cloudflare, open the Worker's Observability logs and find `edwise_staging_alert` entries for `EdwiseUnavailable` with both `firing` and `resolved` states and the same `startsAt` timestamp. Record those entries as evidence. A local receiver or HTTP 204 response alone does not verify that the messages appeared in the external log. See [Workers Logs](https://developers.cloudflare.com/workers/observability/logs/workers-logs/), [Workers Secrets](https://developers.cloudflare.com/workers/configuration/secrets/) and [Alertmanager configuration](https://prometheus.io/docs/alerting/latest/configuration/).
