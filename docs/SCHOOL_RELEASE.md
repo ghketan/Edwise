@@ -28,6 +28,8 @@ Require successful [workflow](../.github/workflows/security.yml) jobs for backen
 
 ## Phase 2 · Stage the supported stack
 
+For a managed synthetic staging environment, see the [hosted setup and rehearsal](../ops/hosted/README.md).
+
 Use the root Dockerfile, frontend/Dockerfile and docker-compose.yml. Copy .env.compose.example to an untracked environment file for an isolated rehearsal. Supply real values through the hosting secret manager. Use distinct values for demo, staging and school deployments. Keep raw credentials out of shell history, browser bundles, support tickets and the repository.
 
 | Setting | School value or check |
