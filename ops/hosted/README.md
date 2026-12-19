@@ -11,6 +11,8 @@ This rehearsal uses synthetic records only. Use separate services and credential
 
 Provider setup references are [Render web services](https://render.com/docs/web-services), [Neon projects](https://neon.com/docs/manage/projects), [Cloudflare Pages Git integration](https://developers.cloudflare.com/pages/configuration/git-integration/), and [R2 bucket access](https://developers.cloudflare.com/r2/buckets/public-buckets/).
 
+For a bounded free-tier rehearsal, import the [Render Blueprint](render-staging.yaml) as a new Blueprint using the staging branch and path `ops/hosted/render-staging.yaml`. It creates only the new API service. Supply the direct Neon staging connection, staging credentials and exact Pages origin when prompted. The blueprint leaves Git-triggered service deploys disabled so the exercise can use a reviewed revision. Render's free instance hours are shared per workspace. Check the remaining hours before testing and stop external probes when the rehearsal ends so the public demo retains its existing allocation. See the [Blueprint setup guide](https://render.com/docs/infrastructure-as-code) and [free instance allowances](https://render.com/docs/free#free-instance-hours).
+
 ## Measure the deployed build
 
 Install `backend/requirements-dev.txt` in the operator environment. Run the commands below from the repository root. In this shell example, `STAGING_FRONTEND` and `STAGING_API` contain the actual HTTPS origins with no trailing path, and `FIXTURE` points to a new credential file outside the repository in an operator-only directory.
