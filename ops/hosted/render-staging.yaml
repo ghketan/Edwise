@@ -1,0 +1,45 @@
+services:
+  - type: web
+    name: edwise-school-staging-api
+    runtime: docker
+    repo: https://github.com/ghketan/Edwise
+    branch: codex/hosted-staging
+    dockerfilePath: ./Dockerfile
+    plan: free
+    autoDeployTrigger: "off"
+    healthCheckPath: /ready
+    envVars:
+      - key: ENVIRONMENT
+        value: "production"
+      - key: DEMO_MODE
+        value: "false"
+      - key: MIGRATE_ON_START
+        value: "true"
+      - key: FILE_STORAGE
+        value: "db"
+      - key: RATE_LIMIT_BACKEND
+        value: "database"
+      - key: SCHOOL_NAME
+        value: "Edwise Synthetic Staging"
+      - key: SCHOOL_TIMEZONE
+        value: "Asia/Kolkata"
+      - key: DB_POOL_SIZE
+        value: "5"
+      - key: DB_MAX_OVERFLOW
+        value: "5"
+      - key: DATABASE_URL
+        sync: false
+      - key: SECRET_KEY
+        sync: false
+      - key: MFA_ENCRYPTION_KEY
+        sync: false
+      - key: METRICS_TOKEN
+        sync: false
+      - key: PRIVACY_CONTACT
+        sync: false
+      - key: PRIVACY_NOTICE_URL
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: TRUSTED_PROXY_HOPS
+        sync: false
