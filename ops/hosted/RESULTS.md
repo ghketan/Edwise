@@ -1,0 +1,35 @@
+# Edwise hosted staging rehearsal
+
+Recorded on 2026-12-21 UTC. The environment contains only generated school records and test identities. The API runs as one process in a free Render Docker instance in Ohio with a separate Neon PostgreSQL 16 project in the same region. The frontend is the [staging Pages project](https://edwise-school-staging.pages.dev/login).
+
+## TLS and readiness
+
+The Pages and [Render staging API](https://edwise-school-staging-api.onrender.com/ready) both negotiated TLS 1.3 and passed certificate and hostname verification, HTTP-to-HTTPS upgrade, and HSTS checks. The Pages CSP permits requests to the staging API. The API passed readiness after migrations, accepted the configured Pages origin, denied the demo origin, restricted metrics and prediction routes, and returned the school-mode privacy notice.
+
+The first Render startup failed with `sslrootcert=system`. Redeploying `e0e6bc5` with the explicit Docker CA bundle succeeded. The operator verified TLS 1.3 with `sslmode=verify-full` for both PostgreSQL projects using a trusted PEM bundle.
+
+## Hosted load
+
+The workload used six mixed rounds at each concurrency level, with 30 students per class. All clients used the HTTPS Render endpoint and authenticated synthetic staff accounts. Times include successful and failed requests. The pool wait value is the upper bound of the p95 histogram bucket. Observed peak connections were sampled rather than continuous.
+
+| Pool | Staff | HTTP 200 | HTTP 500 | Sampled peak | Pool acquisition p95 bucket | CSV import p95 | Excel export p95 | Attendance p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 5 retained + 5 overflow | 12 | 57 | 15 | 10 / 10 | 5 s | 9.51 s | 12.04 s | 11.86 s |
+| 5 retained + 5 overflow | 18 | 60 | 48 | 10 / 10 | 5 s | 9.43 s | 13.73 s | 10.23 s |
+
+The first run saturated the connection pool even at the 12-staff target. One metrics scrape timed out during that phase. The application returned HTTP 500 for CSV imports, exports and attendance requests. The existing generic error logs omit the exception type, so the records establish saturation and errors during the same windows without identifying the exact exception behind every response. A larger pool comparison uses a fresh staging database to preserve the first run and avoid optimistic version conflicts on replay.
+
+## External alert delivery
+
+Prometheus observed a controlled readiness-probe failure while the Render API remained available. The repository's `EdwiseUnavailable` rule fired after the two-minute hold and cleared when the probe resumed checking the live HTTPS endpoint. Alertmanager reports two successful webhook notifications and zero failures. Both entries appeared in the private Cloudflare Worker Events view.
+
+| Alert state | Recorded in Cloudflare (UTC) | Alert start (UTC) | Alert end (UTC) |
+| --- | --- | --- | --- |
+| `firing` | 10:51:34.234 | 10:51:25.974 | — |
+| `resolved` | 10:51:41.767 | 10:51:25.974 | 10:51:35.974 |
+
+The temporary Prometheus and Alertmanager processes were stopped after verification. The Worker continues to use its encrypted token and rejects the retired token.
+
+## Off-host restore
+
+The independent PostgreSQL 16 recovery project is provisioned and the empty `edwise_restore_rehearsal` database is reachable over verified TLS. The off-host upload and restore remain pending Cloudflare R2 activation in the account checkout.
