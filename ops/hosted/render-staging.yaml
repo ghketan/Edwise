@@ -6,6 +6,7 @@ services:
     branch: codex/hosted-staging
     dockerfilePath: ./Dockerfile
     plan: free
+    region: ohio
     autoDeployTrigger: "off"
     healthCheckPath: /ready
     envVars:
@@ -36,10 +37,10 @@ services:
       - key: METRICS_TOKEN
         sync: false
       - key: PRIVACY_CONTACT
-        sync: false
+        value: "Contact the Edwise staging operator through the channel used to arrange the rehearsal."
       - key: PRIVACY_NOTICE_URL
-        sync: false
+        value: "https://edwise-school-staging.pages.dev/staging-privacy.html"
       - key: ALLOWED_ORIGINS
-        sync: false
+        value: "https://edwise-school-staging.pages.dev"
       - key: TRUSTED_PROXY_HOPS
         sync: false
