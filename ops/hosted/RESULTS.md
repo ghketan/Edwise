@@ -17,7 +17,9 @@ The workload used six mixed rounds at each concurrency level, with 30 students p
 | 5 retained + 5 overflow | 12 | 57 | 15 | 10 / 10 | 5 s | 9.51 s | 12.04 s | 11.86 s |
 | 5 retained + 5 overflow | 18 | 60 | 48 | 10 / 10 | 5 s | 9.43 s | 13.73 s | 10.23 s |
 
-The first run saturated the connection pool even at the 12-staff target. One metrics scrape timed out during that phase. The application returned HTTP 500 for CSV imports, exports and attendance requests. The existing generic error logs omit the exception type, so the records establish saturation and errors during the same windows without identifying the exact exception behind every response. A larger pool comparison uses a fresh staging database to preserve the first run and avoid optimistic version conflicts on replay.
+The first run saturated the connection pool even at the 12-staff target. One metrics scrape failed during that phase. The application returned HTTP 500 for CSV imports, exports and attendance requests. The existing generic error logs omit the exception type, so the records establish saturation and errors during the same windows without identifying the exact exception behind every response.
+
+The same image ran against a fresh database with 16 retained and 8 overflow connections. Render logged a five-second HTTP health-check timeout at 11:05 UTC and reported recovery at 11:06 UTC. The operator received HTTP 502 from `/metrics` and `/ready`. PostgreSQL retained 3,420 attendance rows and 840 marks. The load tool aborted during a metrics scrape before it wrote the request summary. It now retains completed request counts when the final scrape fails. This comparison did not pass the capacity rehearsal.
 
 ## External alert delivery
 
@@ -32,4 +34,4 @@ The temporary Prometheus and Alertmanager processes were stopped after verificat
 
 ## Off-host restore
 
-The independent PostgreSQL 16 recovery project is provisioned and the empty `edwise_restore_rehearsal` database is reachable over verified TLS. The off-host upload and restore remain pending Cloudflare R2 activation in the account checkout.
+The independent PostgreSQL 16 recovery project is provisioned and the empty `edwise_restore_rehearsal` database is reachable over verified TLS. A synthetic datesheet uploaded to the staging API was retrievable by the MFA-authenticated operator, and anonymous retrieval returned HTTP 401. The off-host upload and restore remain pending Cloudflare R2 activation in the account checkout.

@@ -2,6 +2,8 @@
 
 This rehearsal uses synthetic records only. Use separate services and credentials for staging, and select the Git commit with green checks before preparing those services. The [school release runbook](../../docs/SCHOOL_RELEASE.md) covers the broader launch.
 
+See the [hosted rehearsal results](RESULTS.md) for the latest measured checks and outstanding items.
+
 ## Provision the staging services
 
 1. Create a separate Render web service from the root Dockerfile. Use the intended school runtime size for the measured run, select the approved commit and set the health check to `/ready`. Use the school-mode settings from the release runbook. Set `SCHOOL_NAME=Edwise Synthetic Staging` and supply a staging-specific notice and contact. Start with one API process, pool size 5 and overflow 5 to compare with the local rehearsal. Confirm actual proxy hops on this service and record any changes.
