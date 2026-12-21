@@ -1,5 +1,9 @@
 # Edwise production readiness
 
+## Hosted staging follow-up · 21 December 2026
+
+The separate synthetic environment passed HTTPS, readiness, CORS, school-mode restrictions and external alert delivery. Both alert states were verified in Cloudflare Workers Logs. Keep the hold on real records while the hosted capacity and off-host restore gates remain open. See the [hosted rehearsal results](../ops/hosted/RESULTS.md) for the measured workloads and recovery evidence.
+
 ## Implementation follow-up · 18 December 2026
 
 **Hold real records until the remaining release gates pass.** The findings below record the original review. Use this table for current status and the [school release runbook](SCHOOL_RELEASE.md) for acceptance steps.
