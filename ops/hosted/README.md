@@ -59,6 +59,8 @@ See the [R2 security reference](https://developers.cloudflare.com/r2/reference/d
 
 Use the separate [Cloudflare Worker](alert-receiver/) to display delivered alerts in the private Workers Logs dashboard. The public HTTPS receiver accepts only authenticated staging webhooks. It records the alert name, firing or resolved state, and timestamps. Credentials, annotations and host labels stay out of its logs. Deploy the staging Worker after signing into the intended Cloudflare account and set a random `ALERT_RECEIVER_TOKEN` through Workers Secrets. The Worker refuses delivery until this secret is set.
 
+For a Git-connected Worker, set the project name to `edwise-staging-alert-log`, the production branch to `codex/hosted-staging`, and the build root to `ops/hosted/alert-receiver`. Run `node --test receiver.test.mjs` as the build command and `npx --yes wrangler@4.176.0 deploy` as the deploy command. Building at the repository root makes Workers Builds try to install the unrelated Python API dependencies.
+
 Keep the Prometheus scrape private and use its bearer credential. Probe the staging API's HTTPS `/ready` endpoint and name the probe scrape job `edwise-ready` so the [existing rules](../alerts.yml) use the correct signal. Set `global.external_labels.edwise_environment=edwise-synthetic-staging` on the staging Prometheus instance.
 
 Add a dedicated resolved-enabled webhook receiver on the staging Alertmanager. Replace the host with the actual Worker hostname and mount the matching token in a file readable by Alertmanager.
