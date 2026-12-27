@@ -21,6 +21,8 @@ jobs:
           cache: pip
       - name: Install dependencies
         run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libjpeg-dev zlib1g-dev
           python -m pip install --upgrade pip
           pip install -r backend/requirements-dev.txt pip-audit bandit
       - name: Tests (auth, authorization scope, endpoint inventory)
@@ -32,7 +34,8 @@ jobs:
           python -m pytest backend/tests -q
           test -z "$(git status --porcelain backend/app/ml_engine/artifacts)"
       - name: Dependency audit (Python)
-        run: pip-audit -r backend/requirements.txt
+        # OSV can audit the upstream Pillow pre-release before it is published on PyPI.
+        run: pip-audit --strict --vulnerability-service osv -r backend/requirements.txt
       - name: Static security scan (bandit; medium+ severity)
         run: bandit -r backend/app -ll -q
 
@@ -64,7 +67,11 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install -r backend/requirements-dev.txt
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libjpeg-dev zlib1g-dev
+          pip install -r backend/requirements-dev.txt
       - run: python -m alembic -c backend/alembic.ini upgrade head
       - run: python -m alembic -c backend/alembic.ini check
       - run: python -m pytest integration -q
@@ -144,7 +151,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: pip install -r backend/requirements-dev.txt
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libjpeg-dev zlib1g-dev
+          pip install -r backend/requirements-dev.txt
       - run: python -m playwright install --with-deps chromium
       - run: npm ci --prefix frontend
       - run: npm run build --prefix frontend

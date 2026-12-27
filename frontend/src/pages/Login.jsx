@@ -2,8 +2,12 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { institutionApi } from '../api/institution';
+import { loginHealthUrl, probeLoginService, STARTUP_TIMEOUT_MS, waitForLoginService } from '../api/loginReadiness';
 import { extractApiError } from '../utils/format';
 import LegalModal from '../components/LegalModal';
+
+const LOGIN_HEALTH_URL = loginHealthUrl(import.meta.env.VITE_API_URL);
+const LOGIN_UNAVAILABLE = 'Could not reach the sign-in service. Check your connection and try again.';
 
 export default function Login() {
   const [isLoginTab, setIsLoginTab] = useState(true);
@@ -14,6 +18,7 @@ export default function Login() {
   const [selectedRole, setSelectedRole] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [connecting, setConnecting] = useState(false);
   const [statusNotification, setStatusNotification] = useState(null);
   const [legalModalDoc, setLegalModalDoc] = useState(null);
 
@@ -30,13 +35,17 @@ export default function Login() {
   const { login, registerStudent, user } = useAuth();
   const navigate = useNavigate();
   const canvasRef = useRef(null);
+  const loginProbe = useRef(null);
 
-  // Pre-warm remote backend (e.g. Render cold start) as soon as the login page loads
   useEffect(() => {
-    const apiBase = import.meta.env.VITE_API_URL || '';
-    if (!apiBase.startsWith('http')) return;
-    const healthUrl = `${apiBase.replace(/\/api\/v1\/?$/, '')}/health`;
-    fetch(healthUrl, { method: 'GET', mode: 'cors' }).catch(() => {});
+    if (!LOGIN_HEALTH_URL) return;
+    // Start waking the service while the user fills in the form.
+    const warmup = new AbortController();
+    void probeLoginService(LOGIN_HEALTH_URL, AbortSignal.any([warmup.signal, AbortSignal.timeout(STARTUP_TIMEOUT_MS)]));
+    return () => {
+      warmup.abort();
+      loginProbe.current?.abort();
+    };
   }, []);
 
   // Redirect if already authenticated
@@ -109,6 +118,27 @@ export default function Login() {
     setLoading(true);
 
     try {
+      if (LOGIN_HEALTH_URL) {
+        const started = performance.now();
+        const probe = new AbortController();
+        loginProbe.current = probe;
+        setConnecting(true);
+        const reachable = await waitForLoginService(LOGIN_HEALTH_URL, probe.signal);
+        if (probe.signal.aborted) return;
+        loginProbe.current = null;
+        setConnecting(false);
+        if (!reachable) {
+          setError(LOGIN_UNAVAILABLE);
+          setLoading(false);
+          return;
+        }
+        if (otp && performance.now() - started >= 15000) {
+          setOtp('');
+          setError('The sign-in service is ready. Enter a fresh authenticator code and try again.');
+          setLoading(false);
+          return;
+        }
+      }
       const res = await login(username, password, otp);
       if (res?.must_change_password) {
         navigate('/account/password', { replace: true });
@@ -122,7 +152,9 @@ export default function Login() {
         navigate('/', { replace: true });
       }
     } catch (err) {
-      setError(extractApiError(err, 'Invalid username or password.'));
+      const networkError = ['ERR_NETWORK', 'ECONNABORTED', 'ETIMEDOUT'].includes(err?.code);
+      setError(networkError ? LOGIN_UNAVAILABLE : extractApiError(err, 'Invalid username or password.'));
+      setConnecting(false);
       setLoading(false);
     }
   };
@@ -971,11 +1003,12 @@ export default function Login() {
                   disabled={loading}
                   className="w-full h-12 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-700 hover:to-indigo-800 text-white font-semibold text-sm tracking-wide shadow-lg shadow-indigo-600/30 active:scale-[0.99] transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                 >
-                  <span>{loading ? 'Authenticating...' : 'Sign in to Workspace'}</span>
+                  <span>{connecting ? 'Connecting...' : loading ? 'Authenticating...' : 'Sign in to Workspace'}</span>
                   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path d="M14 5l7 7m0 0l-7 7m7-7H3" strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" />
                   </svg>
                 </button>
+                {connecting && <p role="status" className="text-xs text-slate-600">Connecting to the sign-in service. Startup can take about a minute.</p>}
               </form>
             </div>
           ) : (

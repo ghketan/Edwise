@@ -7,10 +7,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 COPY backend/requirements.txt ./requirements.txt
-# Compiler toolchain only for the duration of the install, then removed from the image.
-RUN apt-get update && apt-get install -y --no-install-recommends build-essential \
+# Keep Pillow's runtime libraries and remove the tools and headers used to build it.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential libjpeg-dev zlib1g-dev libjpeg62-turbo zlib1g \
     && pip install --no-cache-dir -r requirements.txt \
-    && apt-get purge -y --auto-remove build-essential \
+    && apt-get purge -y --auto-remove build-essential libjpeg-dev zlib1g-dev \
     && rm -rf /var/lib/apt/lists/*
 
 # Application source only (see .dockerignore: no .git, .env files, databases or uploads)
