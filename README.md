@@ -128,6 +128,8 @@ XGBoost's OpenMP runtime added an unshared **~130 MB** of resident memory, so th
 ### Prerequisites
 - **Python 3.12+**, **Node.js 24 LTS (24.15.0 or later)** with npm, **Git**
 
+Pillow temporarily builds from a pinned upstream security fix. For a native Python install, follow Pillow's platform-specific source build instructions. The Docker stack installs the build dependencies automatically. [Pillow source build instructions](https://pillow.readthedocs.io/en/latest/installation/building-from-source.html)
+
 ### 1. Clone
 ```bash
 git clone https://github.com/ghketan/Edwise.git
