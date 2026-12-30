@@ -2,6 +2,7 @@ import React from 'react';
 import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { getAccessToken } from '../api/tokenStore';
+import { roleHome } from '../utils/roleHome';
 
 export default function ProtectedRoute({ allowedRoles }) {
   const { user, token, loading } = useAuth();
@@ -37,11 +38,7 @@ export default function ProtectedRoute({ allowedRoles }) {
   }
 
   if (allowedRoles && !allowedRoles.includes(currentUser.role)) {
-    // Redirect to respective home
-    if (currentUser.role === 'ADMINISTRATOR') return <Navigate to="/admin" replace />;
-    if (currentUser.role === 'TEACHER') return <Navigate to="/teacher" replace />;
-    if (currentUser.role === 'STUDENT') return <Navigate to="/student" replace />;
-    return <Navigate to="/login" replace />;
+    return <Navigate to={roleHome(currentUser.role)} replace />;
   }
 
   return <Outlet />;

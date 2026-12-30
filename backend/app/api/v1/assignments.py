@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from backend.app.api.deps import (
     check_teacher_class_scope,
     check_teacher_scope,
-    get_current_user,
+    require_classroom_account,
     get_db,
     limit_per_user,
     require_student,
@@ -77,7 +77,7 @@ def api_get_assignments(
     class_id: Optional[int] = None,
     subject_id: Optional[int] = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_classroom_account)
 ):
     """
     C-02: Scoped assignment listing.
@@ -138,7 +138,7 @@ def api_get_assignments(
 def api_get_assignment_submissions(
     assignment_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_classroom_account)
 ):
     """
     List submissions for an assignment.
@@ -264,7 +264,7 @@ def api_submit_assignment_file(
 def api_get_assignment_file(
     filename: str,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_classroom_account)
 ):
     """
     Securely serves uploaded assignment submission files with strict role-based scoping (A2).

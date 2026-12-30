@@ -109,6 +109,10 @@ require_admin = require_roles(UserRole.ADMINISTRATOR)
 require_teacher = require_roles(UserRole.TEACHER)
 require_teacher_or_admin = require_roles(UserRole.TEACHER, UserRole.ADMINISTRATOR)
 require_student = require_roles(UserRole.STUDENT)
+require_classroom_account = require_roles(UserRole.STUDENT, UserRole.TEACHER, UserRole.ADMINISTRATOR)
+require_support_staff = require_roles(UserRole.TEACHER, UserRole.COORDINATOR, UserRole.ADMINISTRATOR)
+require_support_lead = require_roles(UserRole.COORDINATOR, UserRole.ADMINISTRATOR)
+require_coordinator = require_roles(UserRole.COORDINATOR)
 
 
 def limit_per_user(limiter: SlidingWindowLimiter):

@@ -1,9 +1,14 @@
 """Built distribution journeys using only synthetic test accounts."""
+from datetime import date, timedelta
+
 import pytest
 from playwright.sync_api import expect
 
-from helpers.auth import auth_headers_for, select_marks_exam, ui_login
-from helpers.seed_helpers import ADMIN_CREDS, TEACHER_SARAH_CREDS, STUDENT_1_CREDS, create_exam
+from helpers.auth import auth_headers_for, select_marks_exam, ui_login, ui_logout
+from helpers.seed_helpers import (
+    ADMIN_CREDS, TEACHER_SARAH_CREDS, STUDENT_1_CREDS, CLASS_ID, SECTION_A_ID,
+    STUDENT_1_ID, SUBJECT_MATH_ID, TEACHER_SARAH_ID, create_exam, fixture_today,
+)
 
 
 @pytest.mark.browser
@@ -61,3 +66,112 @@ def test_filtered_exam_save_roundtrip(fresh_isolated_stack):
     assert marks(1) == initial
     saved = marks(final["id"])
     assert len(saved) == 1 and saved[0]["score"] == 73
+
+
+@pytest.mark.browser
+def test_import_to_teacher_follow_up_roundtrip(fresh_isolated_stack):
+    stack, page, _ = fresh_isolated_stack
+    client = stack.api_client
+    headers = auth_headers_for(client, ADMIN_CREDS)
+    session = client.get("/api/v1/institution/sessions/active", headers=headers).json()
+    review_date = min(fixture_today(), date.fromisoformat(session["end_date"]))
+    previous = create_exam(client, headers, name="Support baseline", exam_type="support quiz",
+                           exam_date=review_date - timedelta(days=2))
+    latest = create_exam(client, headers, name="Support assessment", exam_type="support quiz", exam_date=review_date)
+    initial = client.put("/api/v1/marks", headers=headers, json={"exam_id": previous["id"],
+        "entries": [{"student_id": STUDENT_1_ID, "score": 80, "expected_version": 0}],
+    })
+    assert initial.status_code == 200, initial.text
+
+    ui_login(page, stack.frontend_url, *ADMIN_CREDS, expected_url_part="/admin")
+    page.get_by_role("link", name="School Imports").click()
+    page.get_by_label("Records to import").select_option("marks")
+    page.locator('select[name="class_id"]').select_option(str(CLASS_ID))
+    page.locator('select[name="section_id"]').select_option(str(SECTION_A_ID))
+    page.locator('select[name="exam_id"]').select_option(str(latest["id"]))
+    page.get_by_label("Source file").set_input_files({"name": "school.csv", "mimeType": "text/csv",
+        "buffer": b"Admission Number,Score\nSTU1001,40\n"})
+    page.get_by_role("button", name="Preview rows").click()
+    expect(page.get_by_text("Create record")).to_be_visible()
+    page.get_by_role("button", name="Apply import").click()
+    expect(page.get_by_text("1 record changed.", exact=False)).to_be_visible()
+
+    def open_review():
+        page.get_by_role("link", name="Student Support").click()
+        expect(page.get_by_role("heading", name="Student support", exact=True)).to_be_visible()
+        page.locator('select[name="class_id"]').select_option(str(CLASS_ID))
+        page.locator('select[name="section_id"]').select_option(str(SECTION_A_ID))
+        page.locator('select[name="subject_id"]').select_option(str(SUBJECT_MATH_ID))
+        page.get_by_text("Review dates and thresholds", exact=True).click()
+        page.get_by_label("Review end date").fill(review_date.isoformat())
+        page.get_by_role("button", name="Load review").click()
+
+    open_review()
+    student = page.get_by_role("region", name="Review queue").get_by_role("listitem").filter(has_text="STU1001")
+    student.get_by_role("button", name="Assign", exact=True).click()
+    editor = page.get_by_role("form", name="Follow-up details")
+    editor.get_by_label("Teacher").select_option(str(TEACHER_SARAH_ID))
+    editor.get_by_label("Action", exact=True).fill("Practice three examples")
+    editor.get_by_role("button", name="Assign follow-up").click()
+    expect(page.get_by_role("region", name="Follow-ups").get_by_text("Practice three examples")).to_be_visible()
+
+    ui_logout(page)
+    ui_login(page, stack.frontend_url, *TEACHER_SARAH_CREDS, expected_url_part="/teacher")
+    open_review()
+    follow_ups = page.get_by_role("region", name="My follow-ups")
+    follow_ups.get_by_role("button", name="Record action").click()
+    editor.get_by_label("What was done?").fill("Reviewed the three practice problems")
+    editor.get_by_role("button", name="Save update").click()
+    follow_ups.get_by_role("button", name="Record check-in").click()
+    editor.get_by_label("Outcome").select_option("improved")
+    editor.get_by_label("Measure").select_option("marks")
+    editor.get_by_label("Observed amount").fill("80")
+    editor.get_by_label("Possible amount").fill("100")
+    editor.get_by_label("What did the recheck show?").fill("Scored 80 out of 100 on the next quiz")
+    editor.get_by_role("button", name="Save update").click()
+    expect(follow_ups.get_by_text("Improved", exact=True)).to_be_visible()
+    follow_ups.get_by_role("button", name="View history").click()
+    expect(follow_ups.get_by_text("Scored 80 out of 100 on the next quiz")).to_be_visible()
+
+
+@pytest.mark.browser
+def test_coordinator_grant_and_weekly_downloads(fresh_isolated_stack):
+    stack, page, _ = fresh_isolated_stack
+    client = stack.api_client
+    admin = auth_headers_for(client, ADMIN_CREDS)
+    username, password = "release_coordinator", "Coordinator@2026"
+    created = client.post("/api/v1/users", headers=admin, json={
+        "username": username, "password": password, "role": "COORDINATOR",
+    })
+    assert created.status_code == 200, created.text
+
+    ui_login(page, stack.frontend_url, *ADMIN_CREDS, expected_url_part="/admin")
+    page.get_by_role("link", name="User Accounts").click()
+    page.get_by_role("row").filter(has_text=username).get_by_role("link", name="Manage access").click()
+    expect(page.get_by_role("heading", name="Coordinator access")).to_be_visible()
+    page.locator('select[name="class_id"]').select_option(str(CLASS_ID))
+    page.locator('select[name="section_id"]').select_option(str(SECTION_A_ID))
+    page.get_by_role("button", name="Grant access").click()
+    expect(page.get_by_text("Assignment granted.")).to_be_visible()
+
+    ui_logout(page)
+    ui_login(page, stack.frontend_url, username, password, expected_url_part="/account/password")
+    page.get_by_label("Current password", exact=True).fill(password)
+    page.get_by_label("New password", exact=True).fill("CoordinatorOwn@2026")
+    page.get_by_label("Confirm new password", exact=True).fill("CoordinatorOwn@2026")
+    page.get_by_role("button", name="Change password").click()
+    expect(page.get_by_role("heading", name="Coordinator workspace")).to_be_visible()
+    expect(page.get_by_role("link", name="User Accounts")).to_have_count(0)
+    page.get_by_role("link", name="Weekly Review").click()
+    expect(page.get_by_role("heading", name="Weekly review", exact=True)).to_be_visible()
+    page.locator('select[name="class_id"]').select_option(str(CLASS_ID))
+    sections = page.locator('select[name="section_id"]')
+    expect(sections.locator(f'option[value="{SECTION_A_ID}"]')).to_have_count(1)
+    expect(sections.locator('option')).to_have_count(2)  # placeholder and the one assigned section
+    page.locator('select[name="subject_id"]').select_option(str(SUBJECT_MATH_ID))
+    page.get_by_role("button", name="Load weekly review").click()
+    expect(page.get_by_role("rowheader", name="Overdue at week end")).to_be_visible()
+    for name, ext in (("PDF", ".pdf"), ("Excel", ".xlsx")):
+        with page.expect_download() as download:
+            page.get_by_role("button", name=f"Download {name}").click()
+        assert download.value.suggested_filename.endswith(ext)

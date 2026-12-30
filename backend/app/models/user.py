@@ -9,6 +9,8 @@ class UserRole(str, enum.Enum):
     ADMINISTRATOR = "ADMINISTRATOR"
     TEACHER = "TEACHER"
     STUDENT = "STUDENT"
+    COORDINATOR = "COORDINATOR"
+    GUARDIAN = "GUARDIAN"
 
 
 class User(Base, TimestampMixin):

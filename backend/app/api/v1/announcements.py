@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from backend.app.api.deps import (
     check_teacher_class_scope,
-    get_current_user,
+    require_classroom_account,
     get_db,
     get_student_class_section,
     limit_per_user,
@@ -82,7 +82,7 @@ def api_get_announcements(
     session_id: int,
     class_id: Optional[int] = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_classroom_account)
 ):
     """
     List announcements:

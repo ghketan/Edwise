@@ -15,16 +15,24 @@ import {
   Sparkles,
   UserCheck,
   Activity,
+  FileUp,
+  ListChecks,
 } from 'lucide-react';
 
 export default function Sidebar() {
   const { role } = useAuth();
+
+  const supportLink = { to: '/student-support', label: 'Student Support', icon: ListChecks };
+  const weeklyLink = { to: '/student-support/weekly-review', label: 'Weekly Review', icon: BarChart3 };
 
   const adminLinks = [
     { to: '/admin', label: 'Overview', icon: LayoutDashboard },
     { to: '/admin/users', label: 'User Accounts', icon: UserCheck },
     { to: '/admin/setup', label: 'Classes & Teachers', icon: Settings },
     { to: '/admin/roster', label: 'Student Rosters', icon: Users },
+    { to: '/admin/imports', label: 'School Imports', icon: FileUp },
+    supportLink,
+    weeklyLink,
     { to: '/admin/rules', label: 'Recommendation Rules', icon: Sparkles },
     { to: '/admin/models', label: 'ML Model Registry', icon: BrainCircuit },
     { to: '/admin/audit', label: 'Audit Trail', icon: ShieldCheck },
@@ -36,6 +44,7 @@ export default function Sidebar() {
     { to: '/teacher/marks', label: 'Exams & Marks', icon: Award },
     { to: '/teacher/assignments', label: 'Assignments', icon: BookOpen },
     { to: '/teacher/analytics', label: 'Analytics & Reports', icon: BarChart3 },
+    supportLink,
   ];
 
   const studentLinks = [
@@ -48,6 +57,8 @@ export default function Sidebar() {
       ? adminLinks.filter(link => showModels || !['/admin/models', '/admin/rules'].includes(link.to))
       : role === 'TEACHER'
       ? teacherLinks
+      : role === 'COORDINATOR'
+      ? [supportLink, weeklyLink]
       : studentLinks;
 
   return (
@@ -63,7 +74,7 @@ export default function Sidebar() {
               <NavLink
                 key={item.to}
                 to={item.to}
-                end={item.to === '/admin' || item.to === '/teacher' || item.to === '/student'}
+                end={['/admin', '/teacher', '/student', '/student-support'].includes(item.to)}
                 className={({ isActive }) =>
                   `flex items-center gap-2.5 md:gap-3 px-3 py-2 md:py-2.5 rounded-xl text-xs font-medium transition-all ${
                     isActive

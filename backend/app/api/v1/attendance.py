@@ -7,7 +7,7 @@ from backend.app.api.deps import (
     check_teacher_class_scope,
     check_teacher_scope,
     check_teacher_students_section_scope,
-    get_current_user,
+    require_classroom_account,
     get_db,
     get_student_class_section,
     get_teacher_subject_ids,
@@ -142,7 +142,7 @@ def api_get_attendance(
     student_id: Optional[int] = None,
     date_val: Optional[date] = Query(None, alias="date"),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_classroom_account)
 ):
     """
     Retrieve attendance records.
@@ -219,7 +219,7 @@ def api_get_attendance_goal(
     session_id: int,
     target_pct: float = Query(75.0, ge=50.0, le=100.0),
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_classroom_account)
 ):
     """
     75% Attendance Goal Calculator: calculates required consecutive classes or safe skips.

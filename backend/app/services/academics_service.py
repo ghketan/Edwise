@@ -141,7 +141,9 @@ def save_attendance(
     attendance_in: AttendanceBulkSave,
     recorded_by_teacher_id: Optional[int] = None,
     user_id: Optional[int] = None,
-    allowed_subject_ids: Optional[set] = None
+    allowed_subject_ids: Optional[set] = None,
+    *,
+    commit: bool = True,
 ) -> int:
     """
     Contract API-001, R-004, R-014, H-02, M-05:
@@ -264,7 +266,8 @@ def save_attendance(
                 )
                 saved_count += 1
 
-    db.commit()
+    if commit:
+        db.commit()
     return saved_count
 
 
@@ -369,7 +372,9 @@ def save_marks(
     db: Session,
     marks_in: MarksBulkSave,
     teacher_id: Optional[int] = None,
-    user_id: Optional[int] = None
+    user_id: Optional[int] = None,
+    *,
+    commit: bool = True,
 ) -> int:
     """
     R-005, R-014, UI-004, Invariant 3, H-02, H-03, M-05:
@@ -475,7 +480,8 @@ def save_marks(
             )
             saved_count += 1
 
-    db.commit()
+    if commit:
+        db.commit()
     return saved_count
 
 

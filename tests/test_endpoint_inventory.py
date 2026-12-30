@@ -85,7 +85,7 @@ def client():
     with TestClient(app) as c:
         db = SessionLocal()
         for name, role in (("inv_admin", UserRole.ADMINISTRATOR), ("inv_teacher", UserRole.TEACHER),
-                           ("inv_student", UserRole.STUDENT)):
+                           ("inv_student", UserRole.STUDENT), ("inv_coordinator", UserRole.COORDINATOR)):
             db.add(User(username=name, hashed_password=get_password_hash(PW), role=role,
                         is_active=True, is_verified=True))
         db.commit()
@@ -136,6 +136,7 @@ def test_role_protected_routes_refuse_the_other_roles(client):
         UserRole.ADMINISTRATOR: headers_for(client, "inv_admin"),
         UserRole.TEACHER: headers_for(client, "inv_teacher"),
         UserRole.STUDENT: headers_for(client, "inv_student"),
+        UserRole.COORDINATOR: headers_for(client, "inv_coordinator"),
     }
     offenders = []
     checked = 0

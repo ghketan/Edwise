@@ -293,7 +293,7 @@ export const AuthProvider = ({ children }) => {
     // and skip redundant /auth/me when profiles already came from /login)
     if (!res.must_change_password) {
       const hasProfile =
-        res.role === 'ADMINISTRATOR' ||
+        res.role === 'ADMINISTRATOR' || res.role === 'COORDINATOR' ||
         (res.role === 'STUDENT' && !!res.student_profile) ||
         (res.role === 'TEACHER' && !!res.teacher_profile);
       hydrateSession(res.access_token, { skipMe: hasProfile, generation: sessionGen }).catch((err) => {
@@ -334,6 +334,7 @@ export const AuthProvider = ({ children }) => {
     token,
     role: user?.role,
     isAdmin: user?.role === 'ADMINISTRATOR',
+    isCoordinator: user?.role === 'COORDINATOR',
     isTeacher: user?.role === 'TEACHER',
     isStudent: user?.role === 'STUDENT',
     studentProfile: user?.student_profile,

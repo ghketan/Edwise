@@ -1,6 +1,9 @@
 import api from './client';
 
 export const usersApi = {
+  coordinatorAccess: id => api.get(`/users/${id}/coordinator-scope`).then(res => res.data),
+  grantCoordinatorAccess: (id, payload) => api.post(`/users/${id}/coordinator-scope`, payload).then(res => res.data),
+  revokeCoordinatorAccess: (id, assignmentId) => api.delete(`/users/${id}/coordinator-scope/${assignmentId}`).then(res => res.data),
   // GET /users (Admin lists all users)
   getUsers: async () => {
     const res = await api.get('/users');

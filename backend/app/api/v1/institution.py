@@ -5,6 +5,7 @@ from backend.app.api.deps import (
     check_teacher_class_scope,
     filter_students_for_teacher,
     get_current_user,
+    require_classroom_account,
     get_db,
     load_teacher_scope,
     require_admin,
@@ -109,13 +110,13 @@ def api_create_section(
 
 
 @router.get("/classes/{class_id}/sections", response_model=List[SectionResponse])
-def api_get_sections(class_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+def api_get_sections(class_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_classroom_account)):
     return get_sections(db, class_id=class_id)
 
 
 # Class-Specific Subjects (Independent per Class/Grade)
 @router.get("/classes/{class_id}/subjects", response_model=List[SubjectResponse])
-def api_get_class_subjects(class_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+def api_get_class_subjects(class_id: int, db: Session = Depends(get_db), current_user: User = Depends(require_classroom_account)):
     """Retrieve subjects configured independently for a specific class."""
     return get_class_subjects(db, class_id=class_id)
 
@@ -166,7 +167,7 @@ def api_create_subject(
 
 
 @router.get("/subjects", response_model=List[SubjectResponse])
-def api_get_subjects(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+def api_get_subjects(db: Session = Depends(get_db), current_user: User = Depends(require_classroom_account)):
     return get_subjects(db)
 
 

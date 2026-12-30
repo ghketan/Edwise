@@ -5,7 +5,7 @@ from backend.app.api.deps import (
     check_student_scope,
     check_teacher_scope,
     check_teacher_students_section_scope,
-    get_current_user,
+    require_classroom_account,
     get_db,
     get_student_class_section,
     limit_per_user,
@@ -112,7 +112,7 @@ def api_get_student_marks(
     student_id: int,
     session_id: Optional[int] = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_classroom_account)
 ):
     """
     R-007, C-02: Student can only view their own marks.

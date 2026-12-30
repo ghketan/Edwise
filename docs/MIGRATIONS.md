@@ -1,6 +1,6 @@
 # PostgreSQL migrations
 
-School mode runs Alembic on startup. The only revision directory is [backend/migrations/versions](../backend/migrations/versions). The current chain starts with 0001 (the previous application schema) and adds 0002 (attendance and mark versions, encrypted staff factors and replay counters). Both migrations are required. The application takes a PostgreSQL advisory lock during startup and uses a second connection for migration work. Use a direct connection or session pooling during upgrades.
+School mode runs Alembic on startup. The revision chain in [backend/migrations/versions](../backend/migrations/versions) starts with 0001, adds staff MFA and academic record versions in 0002, adds imports and student-support cases in 0003, and adds the coordinator role and assignment table in 0004. The application takes a PostgreSQL advisory lock during startup and uses a second connection for migration work. Use a direct connection or session pooling during upgrades.
 
 ## Rehearse first
 
@@ -20,12 +20,12 @@ School mode runs Alembic on startup. The only revision directory is [backend/mig
 ## Schema decisions
 
 - Empty database. Apply the full revision chain.
-- Unversioned application. The startup helper compares mapped metadata, primary keys and named checks. At head 0002 it recognizes the 0001 layout by exactly four missing columns. It stamps 0001 and upgrades. A matching current layout can be adopted at head. Operator-managed rate limit events and known auxiliary indexes are excluded from Alembic comparison.
+- Unversioned application. The startup helper compares mapped metadata, primary keys, named checks and PostgreSQL account roles. It recognizes the 0003 layout without coordinator assignments, the 0002 layout without the import and support tables, and the 0001 layout without the staff MFA and record-version columns. It stamps the matching revision and upgrades. A matching current layout can be adopted at head. Operator-managed rate limit events and known auxiliary indexes are excluded from Alembic comparison.
 - Versioned database. Upgrade from the recorded revision, check model differences and ensure auxiliary indexes. Missing or multiple heads, incomplete layouts and unexpected drift stop migration. A drift check does not prove that existing data, custom triggers, grants or check expressions are correct. Review those separately.
 - Never run a blanket stamp, drop a table or patch the revision history to bypass a failure. Reproduce the drift on a copy. Review and test an explicit repair before retrying. Development and demo retain the legacy startup path unless MIGRATE_ON_START=true. This flag cannot disable school migrations.
 
 ## Rollback and future changes
 
-Keep writes paused after a failed migration. Compare the old binary's schema and authentication requirements on a clone before rolling the image back. An older version may ignore MFA and row versions. Keep that version isolated. Prefer a reviewed forward fix, or restore the prior backup to a new database, reconcile subsequent writes and verify the previous release there before traffic moves. Downgrading 0002 deletes enrollment keys and version history.
+Keep writes paused after a failed migration. Compare the old binary's schema and authentication requirements on a clone before rolling the image back. An older version may ignore MFA and row versions. Keep that version isolated. Prefer a reviewed forward fix, or restore the prior backup to a new database, reconcile subsequent writes and verify the previous release there before traffic moves. Downgrading 0002 deletes MFA enrollment keys and version history. Downgrading 0003 drops import mappings, import run history and student-support cases. Revision 0004 checks for coordinator accounts before dropping their assignment table.
 
 Generate future revisions only against a disposable database at the current head. Review the generated SQL, backfill plan, constraints, indexes and downgrade effects. Add explicit adoption rules when supporting another unversioned layout. Require both an empty install and a seeded upgrade in CI.

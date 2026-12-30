@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
-from backend.app.api.deps import check_student_scope, get_current_user, get_db, require_teacher_or_admin
+from backend.app.api.deps import check_student_scope, require_classroom_account, get_db, require_teacher_or_admin
 from backend.app.core.config import settings
 from backend.app.core.exceptions import NotFoundError
 from backend.app.models.institution import Student
@@ -16,7 +16,7 @@ router = APIRouter(prefix="/students", tags=["Students"])
 def api_get_student_detail(
     student_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_classroom_account)
 ):
     """
     R-007, C-02: Get student profile.

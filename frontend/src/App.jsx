@@ -5,6 +5,7 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import ProtectedRoute from './components/ProtectedRoute';
 import Navbar from './components/Navbar';
 import Sidebar from './components/Sidebar';
+import { roleHome } from './utils/roleHome';
 
 // Route-level code splitting keeps initial download small and loads heavy chart/admin modules on demand.
 const Login = lazy(() => import('./pages/Login'));
@@ -13,8 +14,10 @@ const ChangePassword = lazy(() => import('./pages/ChangePassword'));
 
 const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard'));
 const UserManagement = lazy(() => import('./pages/admin/UserManagement'));
+const CoordinatorAccess = lazy(() => import('./pages/admin/CoordinatorAccess'));
 const SetupClasses = lazy(() => import('./pages/admin/SetupClasses'));
 const RosterImport = lazy(() => import('./pages/admin/RosterImport'));
+const SchoolImports = lazy(() => import('./pages/admin/SchoolImports'));
 const RecommendationRules = lazy(() => import('./pages/admin/RecommendationRules'));
 const ModelRegistry = lazy(() => import('./pages/admin/ModelRegistry'));
 const AuditLogs = lazy(() => import('./pages/admin/AuditLogs'));
@@ -25,6 +28,8 @@ const MarksEntry = lazy(() => import('./pages/teacher/MarksEntry'));
 const StudentDetail = lazy(() => import('./pages/teacher/StudentDetail'));
 const TeacherAssignments = lazy(() => import('./pages/teacher/Assignments'));
 const AnalyticsReports = lazy(() => import('./pages/teacher/AnalyticsReports'));
+const StudentSupport = lazy(() => import('./pages/teacher/StudentSupport'));
+const WeeklyReview = lazy(() => import('./pages/teacher/WeeklyReview'));
 
 const StudentDashboard = lazy(() => import('./pages/student/StudentDashboard'));
 const StudentAssignments = lazy(() => import('./pages/student/StudentAssignments'));
@@ -104,11 +109,7 @@ function AppLayout() {
 function RoleRedirect() {
   const { user, loading } = useAuth();
   if (loading) return null;
-  if (!user) return <Navigate to="/login" replace />;
-  if (user.role === 'ADMINISTRATOR') return <Navigate to="/admin" replace />;
-  if (user.role === 'TEACHER') return <Navigate to="/teacher" replace />;
-  if (user.role === 'STUDENT') return <Navigate to="/student" replace />;
-  return <Navigate to="/login" replace />;
+  return <Navigate to={roleHome(user?.role)} replace />;
 }
 
 export default function App() {
@@ -132,13 +133,22 @@ export default function App() {
                 <Route element={<ProtectedRoute allowedRoles={['ADMINISTRATOR']} />}>
                   <Route path="/admin" element={<AdminDashboard />} />
                   <Route path="/admin/users" element={<UserManagement />} />
+                  <Route path="/admin/users/:userId/coordinator-scope" element={<CoordinatorAccess />} />
                   <Route path="/admin/setup" element={<SetupClasses />} />
                   <Route path="/admin/roster" element={<RosterImport />} />
+                  <Route path="/admin/imports" element={<SchoolImports />} />
                   {showModels && <>
                   <Route path="/admin/rules" element={<RecommendationRules />} />
                   <Route path="/admin/models" element={<ModelRegistry />} />
                   </>}
                   <Route path="/admin/audit" element={<AuditLogs />} />
+                </Route>
+
+                <Route element={<ProtectedRoute allowedRoles={['TEACHER', 'COORDINATOR', 'ADMINISTRATOR']} />}>
+                  <Route path="/student-support" element={<StudentSupport />} />
+                </Route>
+                <Route element={<ProtectedRoute allowedRoles={['COORDINATOR', 'ADMINISTRATOR']} />}>
+                  <Route path="/student-support/weekly-review" element={<WeeklyReview />} />
                 </Route>
 
                 {/* Teacher routes (also accessible to admin) */}

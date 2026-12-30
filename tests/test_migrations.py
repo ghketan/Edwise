@@ -74,11 +74,12 @@ def test_never_stamp_an_incomplete_database(tmp_path):
     engine.dispose()
 
 
-def test_previous_schema_preserves_existing_data(tmp_path):
+@pytest.mark.parametrize("revision", ["0001", "0002", "0003"])
+def test_previous_schema_preserves_existing_data(tmp_path, revision):
     from alembic import command
     from sqlalchemy import text
     engine = create_engine(f"sqlite:///{tmp_path / 'old.db'}")
-    command.upgrade(make_config(str(engine.url)), "0001")
+    command.upgrade(make_config(str(engine.url)), revision)
     with engine.begin() as conn:
         conn.execute(text("INSERT INTO users(username,hashed_password,role,is_active,is_verified) "
                           "VALUES ('fixture','unused','TEACHER',true,true)"))

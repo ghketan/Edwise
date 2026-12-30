@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { institutionApi } from '../api/institution';
 import { loginHealthUrl, probeLoginService, STARTUP_TIMEOUT_MS, waitForLoginService } from '../api/loginReadiness';
 import { extractApiError } from '../utils/format';
+import { roleHome } from '../utils/roleHome';
 import LegalModal from '../components/LegalModal';
 
 const LOGIN_HEALTH_URL = loginHealthUrl(import.meta.env.VITE_API_URL);
@@ -52,9 +53,7 @@ export default function Login() {
   useEffect(() => {
     if (user && user.role) {
       if (user.must_change_password) navigate('/account/password', { replace: true });
-      else if (user.role === 'ADMINISTRATOR') navigate('/admin', { replace: true });
-      else if (user.role === 'TEACHER') navigate('/teacher', { replace: true });
-      else if (user.role === 'STUDENT') navigate('/student', { replace: true });
+      else navigate(roleHome(user.role), { replace: true });
     }
   }, [user, navigate]);
 
@@ -142,14 +141,8 @@ export default function Login() {
       const res = await login(username, password, otp);
       if (res?.must_change_password) {
         navigate('/account/password', { replace: true });
-      } else if (res?.role === 'ADMINISTRATOR') {
-        navigate('/admin', { replace: true });
-      } else if (res?.role === 'TEACHER') {
-        navigate('/teacher', { replace: true });
-      } else if (res?.role === 'STUDENT') {
-        navigate('/student', { replace: true });
       } else {
-        navigate('/', { replace: true });
+        navigate(res?.role ? roleHome(res.role) : '/', { replace: true });
       }
     } catch (err) {
       const networkError = ['ERR_NETWORK', 'ECONNABORTED', 'ETIMEDOUT'].includes(err?.code);

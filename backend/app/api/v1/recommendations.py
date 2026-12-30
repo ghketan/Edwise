@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from backend.app.api.deps import (
     check_student_scope,
-    get_current_user,
+    require_classroom_account,
     get_db,
     require_admin,
     require_teacher_or_admin,
@@ -30,7 +30,7 @@ router = APIRouter(prefix="/recommendations", tags=["Rule-Based Recommendations"
 
 
 @router.get("/rules", response_model=List[RecommendationRuleResponse])
-def api_get_rules(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+def api_get_rules(db: Session = Depends(get_db), current_user: User = Depends(require_classroom_account)):
     return get_recommendation_rules(db)
 
 

@@ -137,9 +137,16 @@ def exercise(client, meter, token, fixture, auth, today, staff_count, offset):
                     def worker(index):
                         barrier.wait()
                         staff = fixture["staff"][index]
-                        return send(client, fixture, staff, auth[index], today, index, round_no)
+                        try:
+                            return send(client, fixture, staff, auth[index], today, index, round_no)
+                        except (httpx.RequestError, ValueError, KeyError) as exc:
+                            return type(exc).__name__
 
-                    for operation, status, elapsed, valid in pool.map(worker, range(staff_count)):
+                    for outcome in pool.map(worker, range(staff_count)):
+                        if isinstance(outcome, str):
+                            errors.append(f"Workload request failed: {outcome}")
+                            continue
+                        operation, status, elapsed, valid = outcome
                         times[operation].append(elapsed)
                         statuses[status] += 1
                         if not valid:
@@ -147,13 +154,22 @@ def exercise(client, meter, token, fixture, auth, today, staff_count, offset):
         finally:
             stop.set()
             watcher.join()
-        _, final_capacity, after = metrics(scraper, meter, token)
-    if capacity != final_capacity:
-        errors.append("pool capacity changed during the sample")
+        pool_p95 = None
+        try:
+            _, final_capacity, after = metrics(scraper, meter, token)
+            if capacity == final_capacity:
+                pool_p95 = bucket_p95(before, after)
+                if pool_p95 is None:
+                    errors.append("pool acquisition histogram did not produce a window percentile")
+            else:
+                errors.append("pool capacity changed during the sample")
+        except (httpx.HTTPError, ValueError, KeyError) as exc:
+            status = f" (HTTP {exc.response.status_code})" if isinstance(exc, httpx.HTTPStatusError) else ""
+            errors.append(f"final metrics scrape failed: {type(exc).__name__}{status}")
     return {"staff": staff_count, "students_per_class": CLASS_SIZE, "statuses": statuses, "errors": errors,
             "operations": {op: {"requests": len(v), "p95_ms": p95(v)} for op, v in times.items()},
             "peak_pool_connections_sampled": peak, "pool_capacity": capacity,
-            "pool_acquisition_p95_bucket_upper_seconds": bucket_p95(before, after)}
+            "pool_acquisition_p95_bucket_upper_seconds": pool_p95}
 
 
 def main():
@@ -165,6 +181,7 @@ def main():
     parser.add_argument("--metrics", help="Authorized metrics origin, normally the API or an operator loopback tunnel")
     parser.add_argument("--timezone", default="Asia/Kolkata")
     args = parser.parse_args()
+    results = []
     try:
         base = https_origin(args.api)
         meter = metric_origin(args.metrics or base)
@@ -182,12 +199,14 @@ def main():
                           limits=httpx.Limits(max_connections=24, max_keepalive_connections=20)) as client:
             verify(client, args.frontend, base, args.school)
             auth = [login(client, account, fixture["password"]) for account in fixture["staff"][:18]]
-            results = [exercise(client, meter, token, fixture, auth, today, 12, 0),
-                       exercise(client, meter, token, fixture, auth, today, 18, ROUNDS)]
+            results.append(exercise(client, meter, token, fixture, auth, today, 12, 0))
+            results.append(exercise(client, meter, token, fixture, auth, today, 18, ROUNDS))
         print(json.dumps({"api": base, "runs": results}, indent=2))
         if any(result["errors"] for result in results):
             parser.exit(1, "Synthetic workload reported request or measurement errors.\n")
     except (KeyError, OSError, ValueError, httpx.HTTPError, RuntimeError) as exc:
+        if results:
+            print(json.dumps({"api": base, "runs": results}, indent=2))
         parser.exit(1, f"Staging workload did not complete: {exc}\n")
 
 
