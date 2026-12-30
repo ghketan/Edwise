@@ -9,6 +9,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from backend.app.api.deps import load_teacher_scope
 from backend.app.core.config import school_today
 from backend.app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
+from backend.app.core.scope import TeacherScope
 from backend.app.models.academics import AttendanceRecord, Exam, Mark
 from backend.app.models.audit import AuditLog
 from backend.app.models.institution import ClassSubjectTeacher, Student, Teacher
@@ -20,14 +21,20 @@ from backend.app.schemas.student_support import (
 )
 from backend.app.services.academic_context import academic_context, class_roster
 from backend.app.services.audit_service import create_audit_entry
+from backend.app.services.coordinator_service import coordinator_sections
 from backend.app.services.school_import_service import digest
 
 ACTIVE_STATUSES = {"assigned", "action_taken"}
 CASE_CHANGED = "The review or follow-up changed. Reload it before trying again"
 
 
-def _context_for_staff(db: Session, user: User, context: SupportContext):
-    scope = load_teacher_scope(db, user, context.session_id)
+def context_for_staff(db: Session, user: User, context: SupportContext):
+    if user.role == UserRole.COORDINATOR:
+        sections = coordinator_sections(db, user.id, context.class_id)
+        scope = TeacherScope.from_rows((context.class_id, context.subject_id, section)
+                                       for section in (sections if sections is not None else [None]))
+    else:
+        scope = load_teacher_scope(db, user, context.session_id)
     subjects = scope.subjects_for_class(context.class_id)
     if subjects is not None and context.subject_id not in subjects:
         raise NotFoundError()
@@ -43,11 +50,16 @@ def _case_key(context, student_id, section_id):
     return f"{context.session_id}/{context.class_id}/{context.subject_id}/{section_id or 0}/{student_id}"
 
 
-def _cases(db: Session, context: SupportContext):
+def scoped_cases(db: Session, context: SupportContext, scope: TeacherScope):
     cases = db.query(SupportCase).filter_by(session_id=context.session_id, class_id=context.class_id,
                                             subject_id=context.subject_id)
     if context.section_id is not None:
-        cases = cases.filter_by(section_id=context.section_id)
+        return cases.filter_by(section_id=context.section_id)
+    if not scope.unrestricted:
+        sections = {section for class_id, subject_id, section in scope.entries
+                    if (class_id, subject_id) == (context.class_id, context.subject_id)}
+        if None not in sections:
+            cases = cases.filter(SupportCase.section_id.in_(sections))
     return cases
 
 
@@ -97,7 +109,7 @@ def _marks_evidence(exams, student, section, grades, query: ReviewQuery):
 
 
 def read_review_queue(db: Session, user: User, query: ReviewQuery) -> ReviewQueue:
-    session, scope = _context_for_staff(db, user, query)
+    session, scope = context_for_staff(db, user, query)
     today = school_today()
     end = query.as_of or min(today, session.end_date)
     if not session.start_date <= end <= min(today, session.end_date):
@@ -133,7 +145,7 @@ def read_review_queue(db: Session, user: User, query: ReviewQuery) -> ReviewQueu
     marks = {(mark.exam_id, mark.student_id): mark for mark in db.query(Mark).filter(
         Mark.exam_id.in_([exam.id for exam in exams]), Mark.student_id.in_(roster),
     )}
-    cases = {case.context_key: case for case in _cases(db, query).all()}
+    cases = {case.context_key: case for case in scoped_cases(db, query, scope).all()}
     for student, section in roster.values():
         attendance_flag, attendance_limited = _attendance_evidence(attendance[student.id], expected_dates[section], query)
         marks_flag, marks_limited = _marks_evidence(exams, student, section, marks, query)
@@ -172,6 +184,14 @@ def eligible_teachers(db: Session, context: SupportContext):
                                               ClassSubjectTeacher.section_id == context.section_id))
     return [Assignee(id=teacher_id, full_name=name, section_id=section)
             for teacher_id, name, section in assignments.distinct().order_by(Teacher.full_name)]
+
+
+def list_assignees(db: Session, user: User, context: SupportContext):
+    _, scope = context_for_staff(db, user, context)
+    return [teacher for teacher in eligible_teachers(db, context)
+            if teacher.section_id is None or scope.covers_subject_for_student(
+                context.class_id, teacher.section_id, context.subject_id
+            )]
 
 
 def _assignee_id(db: Session, user: User, context: SupportContext, section_id, teacher_id):
@@ -216,9 +236,10 @@ def _write_case(db: Session, user: User, case: SupportCase, event: str, old, det
         db.commit()
     except (StaleDataError, IntegrityError) as exc:
         db.rollback()
-        if isinstance(exc, IntegrityError) and getattr(exc.orig, "pgcode", None) != "23505" and \
-                "UNIQUE constraint failed" not in str(exc.orig):
-            raise
+        if isinstance(exc, IntegrityError):
+            code = getattr(exc.orig, "pgcode", None)
+            if code != "23505" and "UNIQUE constraint failed" not in str(exc.orig):
+                raise
         raise ConflictError(CASE_CHANGED) from exc
 
 
@@ -251,22 +272,22 @@ def decide(db: Session, user: User, payload: ReviewDecision):
     if not case:
         case = SupportCase(context_key=key, session_id=context.session_id, class_id=context.class_id,
                            subject_id=context.subject_id, section_id=item.section_id, student_id=item.student_id)
-        db.add(case)
-    case.signal_key = item.signal_key
-    case.evidence = item.evidence.model_dump(mode="json")
     if payload.decision == "assign":
         teacher_id = _assignee_id(db, user, context, item.section_id, payload.plan.teacher_id)
         _set_plan(case, payload.plan, teacher_id)
     else:
         case.status = "dismissed"
         case.teacher_id = case.action = case.due_date = case.recheck_date = case.outcome = None
+    case.signal_key = item.signal_key
+    case.evidence = item.evidence.model_dump(mode="json")
+    db.add(case)
     _write_case(db, user, case, payload.decision, old, {"note": payload.reason} if payload.reason else {})
     return case.id
 
 
 def list_cases(db: Session, user: User, context: SupportContext):
-    _, scope = _context_for_staff(db, user, context)
-    cases = _cases(db, context).join(Student, Student.id == SupportCase.student_id).outerjoin(
+    _, scope = context_for_staff(db, user, context)
+    cases = scoped_cases(db, context, scope).join(Student, Student.id == SupportCase.student_id).outerjoin(
         Teacher, Teacher.id == SupportCase.teacher_id
     ).with_entities(SupportCase, Student, Teacher.full_name)
     if user.role == UserRole.TEACHER:
@@ -290,6 +311,10 @@ def _case_for_staff(db: Session, user: User, case_id: int, *, lock=False):
     case = cases.first()
     if not case:
         raise NotFoundError()
+    if user.role == UserRole.COORDINATOR:
+        sections = coordinator_sections(db, user.id, case.class_id)
+        if sections is not None and case.section_id not in sections:
+            raise NotFoundError()
     if user.role == UserRole.TEACHER:
         scope = load_teacher_scope(db, user, case.session_id)
         if not user.teacher_profile or case.teacher_id != user.teacher_profile.id or not scope.covers_subject_for_student(
@@ -314,6 +339,10 @@ def update_case(db: Session, user: User, case_id: int, payload: CaseUpdate):
     if case.version != payload.expected_version:
         raise ConflictError(CASE_CHANGED)
     context = SupportContext.model_validate(case, from_attributes=True)
+    if payload.event in {"reopen", "reassign"} or user.role == UserRole.COORDINATOR:
+        current = class_roster(db, case.session_id, case.class_id).filter(Student.id == case.student_id).first()
+        if not current or current.section_id != case.section_id:
+            raise ConflictError("The student is no longer in the class and section for this follow-up")
     old = _snapshot(case)
     details = {"note": payload.note}
     if payload.event == "action_taken" and case.status == "assigned":
@@ -329,8 +358,8 @@ def update_case(db: Session, user: User, case_id: int, payload: CaseUpdate):
         teacher_id = _assignee_id(db, user, context, case.section_id, payload.plan.teacher_id)
         _set_plan(case, payload.plan, teacher_id)
     elif payload.event == "reassign" and case.status in ACTIVE_STATUSES:
-        if user.role != UserRole.ADMINISTRATOR:
-            raise ForbiddenError("Only an administrator can reassign a follow-up")
+        if user.role == UserRole.TEACHER:
+            raise ForbiddenError("Only administrators and assigned coordinators can reassign a follow-up")
         teacher_id = _assignee_id(db, user, context, case.section_id, payload.teacher_id)
         if teacher_id == case.teacher_id:
             raise ValidationError("Choose a different teacher")

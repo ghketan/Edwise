@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { Link } from 'react-router-dom';
 import { usersApi } from '../../api/users';
 import { extractApiError, formatDateOnly, formatUtcTimestamp } from '../../utils/format';
 import {
@@ -234,6 +235,7 @@ export default function UserManagement() {
             <option value="">All Roles</option>
             <option value="ADMINISTRATOR">Administrator</option>
             <option value="TEACHER">Teacher</option>
+            <option value="COORDINATOR">Coordinator</option>
             <option value="STUDENT">Student</option>
           </select>
 
@@ -337,6 +339,8 @@ export default function UserManagement() {
                       </td>
                       <td className="py-2.5 px-3 text-right">
                         <div className="flex items-center justify-end gap-2">
+                          {u.role === 'COORDINATOR' && <Link to={`/admin/users/${u.id}/coordinator-scope`}
+                            className="rounded border border-indigo-200 px-2 py-1 text-[11px] font-semibold text-indigo-800">Manage access</Link>}
                           {!u.is_verified && (
                             <button
                               onClick={() => handleVerify(u.id, u.username)}
@@ -430,6 +434,7 @@ export default function UserManagement() {
                 >
                   <option value="STUDENT">Student</option>
                   <option value="TEACHER">Teacher</option>
+                  <option value="COORDINATOR">Coordinator</option>
                   <option value="ADMINISTRATOR">Administrator</option>
                 </select>
               </div>

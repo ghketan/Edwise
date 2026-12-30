@@ -16,6 +16,22 @@ async function parseBlobError(err) {
 }
 
 export const reportsApi = {
+  downloadWeekly: async (format, params) => {
+    try {
+      const res = await api.get(`/student-support/weekly-review/${format}`, { params, responseType: 'blob', timeout: 60000 });
+      const url = window.URL.createObjectURL(res.data);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `edwise-weekly-review-${params.week_end}.${format === 'excel' ? 'xlsx' : 'pdf'}`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      await parseBlobError(err);
+    }
+  },
+
   downloadStudentPdf: async (studentId, sessionId, studentName = 'student') => {
     try {
       const res = await api.get(`/reports/student/${studentId}/pdf`, {

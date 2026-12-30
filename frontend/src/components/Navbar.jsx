@@ -8,6 +8,7 @@ export default function Navbar() {
 
   const roleBadge = {
     ADMINISTRATOR: 'bg-purple-100 text-purple-800 border-purple-200 dark:bg-purple-900/50 dark:text-purple-300 dark:border-purple-700',
+    COORDINATOR: 'bg-indigo-100 text-indigo-800 border-indigo-200',
     TEACHER: 'bg-blue-100 text-blue-800 border-blue-200 dark:bg-blue-900/50 dark:text-blue-300 dark:border-blue-700',
     STUDENT: 'bg-emerald-100 text-emerald-800 border-emerald-200 dark:bg-emerald-900/50 dark:text-emerald-300 dark:border-emerald-700',
   }[role] || 'bg-slate-100 text-slate-800 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700';

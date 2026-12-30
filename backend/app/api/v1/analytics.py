@@ -5,7 +5,7 @@ from backend.app.api.deps import (
     check_student_scope,
     check_teacher_class_scope,
     check_teacher_scope,
-    get_current_user,
+    require_classroom_account,
     get_db,
     require_teacher_or_admin,
     teacher_class_limits,
@@ -40,7 +40,7 @@ def api_attendance_analytics(
     class_id: Optional[int] = None,
     student_id: Optional[int] = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_classroom_account)
 ):
     """
     R-008, C-01, C-02: Scoped attendance analytics.
@@ -111,7 +111,7 @@ def api_student_vs_class_analytics(
     student_id: int,
     session_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_classroom_account)
 ):
     """
     R-007, R-008, C-02: Student vs Class comparative analytics.
@@ -184,7 +184,7 @@ def api_student_badges(
     student_id: int,
     session_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_classroom_account)
 ):
     """
     Student achievement badges, computed from the student's own results only (no rank, no peer comparison).

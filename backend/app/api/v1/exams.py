@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session, joinedload
 from backend.app.api.deps import (
     check_teacher_class_scope,
     check_teacher_scope,
-    get_current_user,
+    require_classroom_account,
     get_db,
     limit_per_user,
     require_teacher_or_admin,
@@ -78,7 +78,7 @@ def api_get_exams(
     class_id: Optional[int] = None,
     subject_id: Optional[int] = None,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_classroom_account)
 ):
     """
     C-02: Scoped exam listing.
@@ -142,7 +142,7 @@ def api_get_exams(
 def api_get_exam(
     exam_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_classroom_account)
 ):
     """
     C-02: Scoped exam detail.
@@ -243,7 +243,7 @@ def api_upload_exam_datesheet(
 def api_download_exam_datesheet(
     exam_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_classroom_account)
 ):
     """
     Authenticated, role-scoped download of an exam datesheet attachment.

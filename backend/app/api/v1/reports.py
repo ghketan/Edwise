@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from backend.app.api.deps import (
     check_student_scope,
     check_teacher_class_scope,
-    get_current_user,
+    require_classroom_account,
     get_db,
     limit_per_user,
     require_teacher_or_admin,
@@ -54,7 +54,7 @@ def api_student_report_pdf(
     student_id: int,
     session_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_classroom_account)
 ):
     """
     R-013, UI-007, C-02, M-06: Export student progress report in PDF format.
@@ -92,7 +92,7 @@ def api_student_report_excel(
     student_id: int,
     session_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_classroom_account)
 ):
     """
     R-013, UI-007, C-02, M-06: Export student progress report in Excel format.

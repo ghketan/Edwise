@@ -12,11 +12,11 @@ from zipfile import BadZipFile, ZipFile
 
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import school_today
-from backend.app.core.exceptions import ConflictError, NotFoundError, ValidationError
+from backend.app.core.exceptions import ConflictError, EdwiseException, NotFoundError, ValidationError
 from backend.app.models.academics import AttendanceRecord, Exam, Mark
 from backend.app.models.institution import Student
 from backend.app.models.student_support import SchoolImportProfile, SchoolImportRun
@@ -84,7 +84,7 @@ def _spreadsheet_rows(filename: str, content: bytes):
                     yield values
             finally:
                 workbook.close()
-        except (BadZipFile, InvalidFileException, ParseError, KeyError, ValueError, OSError) as exc:
+        except (BadZipFile, InvalidFileException, ParseError, KeyError, ValueError, OSError, RuntimeError) as exc:
             raise ValidationError("Upload a readable .xlsx workbook") from exc
     else:
         raise ValidationError("Choose a .csv or .xlsx file")
@@ -153,9 +153,12 @@ def _mark_values(values: dict, exam: Exam) -> dict | None:
     absent = _text(values.get("absent")).lower()
     if absent not in TRUE_VALUES | FALSE_VALUES:
         raise ValueError("Use yes or no in the absence column")
-    is_absent = absent in TRUE_VALUES or raw.lower() in {"a", "ab", "absent"}
+    score_is_absent = raw.lower() in {"a", "ab", "absent"}
+    if score_is_absent and absent and absent in FALSE_VALUES:
+        raise ValueError("The score and absence columns disagree")
+    is_absent = absent in TRUE_VALUES or score_is_absent
     if is_absent:
-        if raw and raw.lower() not in {"a", "ab", "absent"}:
+        if raw and not score_is_absent:
             raise ValueError("An absent student cannot also have a score")
         return {"score": None, "is_absent": True}
     if not raw:
@@ -316,22 +319,28 @@ def apply_import(db: Session, filename: str, content: bytes, target: ImportTarge
             return previous
         raise
 
-    if mapping.kind == "marks" and plan.changes:
-        entries = [MarkEntry(student_id=change.student_id, expected_version=change.version, **change.row.after)
-                   for change in plan.changes]
-        save_marks(db, MarksBulkSave(exam_id=target.exam_id, entries=entries, reason=reason),
-                   user_id=user_id, commit=False)
-    elif plan.changes:
-        groups = defaultdict(list)
-        for change in plan.changes:
-            groups[change.when, change.section_id].append(AttendanceEntry(
-                student_id=change.student_id, expected_versions={target.subject_id: change.version}, **change.row.after
-            ))
-        for (when, section), entries in sorted(groups.items(), key=lambda pair: (pair[0][0], pair[0][1] or 0)):
-            save_attendance(db, AttendanceBulkSave(session_id=target.session_id, class_id=target.class_id,
-                                                   section_id=section, subject_id=target.subject_id, date=when,
-                                                   entries=entries, reason=reason), user_id=user_id, commit=False)
-    create_audit_entry(db, user_id, "school_import.applied", "school_import", run.id,
-                       new_values={"source": source_name, "target": run.target, "counts": run.counts}, reason=reason)
-    db.commit()
+    try:
+        if mapping.kind == "marks" and plan.changes:
+            entries = [MarkEntry(student_id=change.student_id, expected_version=change.version, **change.row.after)
+                       for change in plan.changes]
+            save_marks(db, MarksBulkSave(exam_id=target.exam_id, entries=entries, reason=reason),
+                       user_id=user_id, commit=False)
+        elif plan.changes:
+            groups = defaultdict(list)
+            for change in plan.changes:
+                groups[change.when, change.section_id].append(AttendanceEntry(
+                    student_id=change.student_id, expected_versions={target.subject_id: change.version}, **change.row.after
+                ))
+            for (when, section), entries in sorted(groups.items(), key=lambda pair: (pair[0][0], pair[0][1] or 0)):
+                batch = AttendanceBulkSave(
+                    session_id=target.session_id, class_id=target.class_id, section_id=section,
+                    subject_id=target.subject_id, date=when, entries=entries, reason=reason,
+                )
+                save_attendance(db, batch, user_id=user_id, commit=False)
+        create_audit_entry(db, user_id, "school_import.applied", "school_import", run.id,
+                           new_values={"source": source_name, "target": run.target, "counts": run.counts}, reason=reason)
+        db.commit()
+    except (EdwiseException, SQLAlchemyError):
+        db.rollback()
+        raise
     return run

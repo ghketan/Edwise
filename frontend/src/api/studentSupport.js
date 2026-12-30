@@ -4,7 +4,7 @@ function sendFile(path, file, fields = {}) {
   const form = new FormData();
   form.append('file', file);
   for (const [key, value] of Object.entries(fields)) form.append(key, value);
-  return api.post(path, form, { headers: { 'Content-Type': 'multipart/form-data' } }).then(res => res.data);
+  return api.post(path, form, { timeout: 60000, headers: { 'Content-Type': 'multipart/form-data' } }).then(res => res.data);
 }
 
 export const schoolImportsApi = {
@@ -19,6 +19,10 @@ export const schoolImportsApi = {
 };
 
 export const studentSupportApi = {
+  coordinationOptions: sessionId => api.get('/student-support/coordination-options', {
+    params: { session_id: sessionId },
+  }).then(res => res.data),
+  weeklyReview: params => api.get('/student-support/weekly-review', { params }).then(res => res.data),
   review: params => api.get('/student-support/review', { params }).then(res => res.data),
   assignees: params => api.get('/student-support/assignees', { params }).then(res => res.data),
   cases: params => api.get('/student-support/follow-ups', { params }).then(res => res.data),

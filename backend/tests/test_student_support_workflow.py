@@ -5,8 +5,9 @@ from datetime import date
 import pytest
 from openpyxl import Workbook
 
+from backend.app.core.exceptions import ValidationError
 from backend.app.models.academics import AttendanceRecord, Exam, Mark
-from backend.app.models.institution import ClassSubjectTeacher, Section
+from backend.app.models.institution import ClassSubjectTeacher, Enrollment, Section
 from backend.app.models.student_support import SchoolImportRun
 from backend.app.services import school_import_service, student_support_service
 from conftest import make_token
@@ -136,6 +137,28 @@ def test_excel_marks_keep_blank_zero_and_absence_distinct(client, db, test_data)
     assert marks[data["student_unclaimed"].id].score is None
 
 
+def test_multi_date_import_rolls_back_prior_rows_on_write_failure(client, db, test_data, monkeypatch):
+    data = test_data
+    config = {"target": context(data), "mapping": {"kind": "attendance",
+              "column_map": {"student": "Admission", "date": "Date", "status": "Status"}}}
+    content = b"Admission,Date,Status\nSTU001,2026-06-09,P\nSTU001,2026-06-10,P\n"
+    preview = upload(client, "preview", data, content, config)
+    assert preview.status_code == 200, preview.text
+    save_attendance = school_import_service.save_attendance
+
+    def reject_second_date(session, batch, **kwargs):
+        if batch.date == TODAY:
+            raise ValidationError("The enrollment changed while applying the import")
+        return save_attendance(session, batch, **kwargs)
+
+    monkeypatch.setattr(school_import_service, "save_attendance", reject_second_date)
+    applied = upload(client, "apply", data, content, config, confirmation=preview.json()["confirmation"],
+                     reason="Reconcile school register")
+    assert applied.status_code == 422, applied.text
+    assert db.query(AttendanceRecord).count() == 0
+    assert db.query(SchoolImportRun).count() == 0
+
+
 def test_review_combines_supported_evidence_and_tracks_scoped_follow_up(client, db, test_data):
     data = test_data
     ctx = context(data)
@@ -207,3 +230,21 @@ def test_review_combines_supported_evidence_and_tracks_scoped_follow_up(client, 
     assert client.patch(case_path, headers=auth(data), json={"event": "reopen", "expected_version": 3,
         "note": "Follow-up next week", "plan": {**plan, "due_date": "2026-06-17", "recheck_date": "2026-06-19"},
     }).status_code == 200
+
+    db.add(ClassSubjectTeacher(**ctx, teacher_id=data["teacher_2"].id))
+    db.commit()
+    reassigned = client.patch(case_path, headers=auth(data), json={"event": "reassign", "expected_version": 4,
+        "note": "Teacher Two will run the next check-in", "teacher_id": data["teacher_2"].id,
+    })
+    assert reassigned.status_code == 200, reassigned.text
+    assert client.get(f"{case_path}/history", headers=auth(data, "teacher_1")).status_code == 404
+    assert client.get(f"{case_path}/history", headers=auth(data, "teacher_2")).status_code == 200
+
+    enrollment = db.query(Enrollment).filter_by(student_id=alert["student_id"], session_id=ctx["session_id"]).one()
+    enrollment.section_id = other_section.id
+    db.commit()
+    assert client.get(f"{case_path}/history", headers=auth(data, "teacher_2")).status_code == 404
+    moved = client.patch(case_path, headers=auth(data), json={"event": "reassign", "expected_version": 5,
+        "note": "Reassign after transfer", "teacher_id": data["teacher_1"].id,
+    })
+    assert moved.status_code == 409, moved.text

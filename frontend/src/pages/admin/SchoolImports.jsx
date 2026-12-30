@@ -89,6 +89,7 @@ export default function SchoolImports() {
   const mappingValid = fields.every(([key, , required]) => (!required && !columns[key]) || headers.includes(columns[key]));
   const selectedTarget = kind === 'attendance' ? context.subject_id : context.exam_id;
   const inputMapping = { kind, column_map: columns, date_format: saved?.date_format || dateFormat };
+  const changedCount = applied ? applied.counts.add + applied.counts.update : 0;
   const config = {
     target: { ...context, subject_id: kind === 'attendance' ? context.subject_id : null,
       exam_id: kind === 'marks' ? context.exam_id : null },
@@ -243,7 +244,7 @@ export default function SchoolImports() {
             ))}</tbody>
           </table>
         </div>
-        {applied ? <p role="status" className="text-sm font-medium text-emerald-800">Import #{applied.id} recorded. {applied.counts.add + applied.counts.update} records changed.</p>
+        {applied ? <p role="status" className="text-sm font-medium text-emerald-800">Import #{applied.id} recorded. {changedCount} {changedCount === 1 ? 'record' : 'records'} changed.</p>
           : preview.confirmation && <div className="flex flex-wrap items-end gap-2">
             <label className="space-y-1 text-sm font-medium">Audit reason
               <input className={schoolField} maxLength={255} value={reason} onChange={event => setReason(event.target.value)} />

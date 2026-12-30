@@ -5,7 +5,7 @@ from fastapi.concurrency import run_in_threadpool
 from sqlalchemy.orm import Session
 from backend.app.api.deps import (
     check_student_scope,
-    get_current_user,
+    require_classroom_account,
     get_db,
     limit_per_user,
     require_admin,
@@ -97,7 +97,7 @@ sim_limit = asyncio.Semaphore(2)
 async def api_predict_live(
     payload: LivePredictInput,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(require_classroom_account)
 ):
     """
     Real-time interactive What-If score simulator across Linear Regression,

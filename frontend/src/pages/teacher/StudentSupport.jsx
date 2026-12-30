@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import AcademicSelection, { schoolField, useAcademicSelection } from '../../components/AcademicSelection';
+import ReviewEvidence from '../../components/ReviewEvidence';
 import { studentSupportApi } from '../../api/studentSupport';
 import { useAuth } from '../../context/AuthContext';
 import { extractApiError, formatDateOnly, formatUtcTimestamp, getLocalDateString } from '../../utils/format';
@@ -15,32 +16,6 @@ const rulesFields = [
 const primary = 'rounded-md bg-indigo-700 px-3 py-2 text-sm font-semibold text-white disabled:opacity-45';
 const secondary = 'rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium disabled:opacity-45';
 
-function Evidence({ evidence, attendanceLimited = false, marksLimited = false }) {
-  const { attendance, marks } = evidence;
-  return (
-    <details className="rounded-md bg-slate-50 p-3 text-sm">
-      <summary className="cursor-pointer font-medium">Evidence · {formatDateOnly(evidence.start_date)} to {formatDateOnly(evidence.end_date)}</summary>
-      <div className="mt-2 space-y-3">
-        {attendance && <div>
-          <p><strong>Attendance {attendance.rate}%</strong> · {attendance.attended} of {attendance.recorded} counted sessions, below {attendance.threshold}%.</p>
-          <p className="text-slate-600">{attendance.expected} register dates observed, {attendance.excused} excused and excluded, minimum {attendance.minimum} counted.</p>
-          <ul className="mt-1 grid gap-x-4 gap-y-1 sm:grid-cols-2">
-            {attendance.records.map(row => <li key={row.id}>{formatDateOnly(row.date)} · {row.status} · <span className="text-slate-600">Register #{row.id}, updated {formatUtcTimestamp(row.updated_at)}</span></li>)}
-          </ul>
-        </div>}
-        {marks && <div>
-          <p><strong>Marks dropped {marks.drop_points} points</strong> · {marks.assessment_type}, threshold {marks.threshold} points.</p>
-          <ul className="mt-1 space-y-1">
-            {marks.records.map(row => <li key={row.mark_id}>{row.name} ({formatDateOnly(row.date)}) · {row.score}/{row.max_marks} · <span className="text-slate-600">Mark #{row.mark_id}, updated {formatUtcTimestamp(row.updated_at)}</span></li>)}
-          </ul>
-        </div>}
-        {attendanceLimited && <p className="text-slate-600">Attendance coverage is insufficient for this rule.</p>}
-        {marksLimited && <p className="text-slate-600">There are too few comparable recorded results for this rule.</p>}
-      </div>
-    </details>
-  );
-}
-
 function TeacherSelect({ teachers, current = '', exclude = null }) {
   return (
     <label className="space-y-1 text-sm font-medium">Teacher
@@ -54,7 +29,7 @@ function TeacherSelect({ teachers, current = '', exclude = null }) {
   );
 }
 
-function SupportEditor({ event, item, teachers, admin, today, onSave, onCancel, busy }) {
+function SupportEditor({ event, item, teachers, canAssign, today, onSave, onCancel, busy }) {
   const [outcome, setOutcome] = useState('');
   const [measure, setMeasure] = useState(item.evidence.attendance ? 'attendance' : 'marks');
   const plans = event === 'assign' || event === 'reopen';
@@ -90,7 +65,7 @@ function SupportEditor({ event, item, teachers, admin, today, onSave, onCancel, 
     <form onSubmit={submit} className="rounded-md border border-indigo-200 bg-indigo-50/50 p-3" aria-label="Follow-up details">
       <fieldset className="space-y-3" disabled={busy}>
         {plans && <div className="grid gap-3 sm:grid-cols-2">
-          {admin && <TeacherSelect teachers={available} current={item.teacher_id} />}
+          {canAssign && <TeacherSelect teachers={available} current={item.teacher_id} />}
           <label className="space-y-1 text-sm font-medium">Action
             <input name="action" className={schoolField} defaultValue={item.action || ''} maxLength={500} required />
           </label>
@@ -151,13 +126,15 @@ function History({ events }) {
 }
 
 export default function StudentSupport() {
-  const { isAdmin } = useAuth();
+  const { isAdmin, isCoordinator } = useAuth();
+  const canAssign = isAdmin || isCoordinator;
   const selection = useAcademicSelection();
   const [rules, setRules] = useState(defaultRules);
   const [screen, setScreen] = useState(null);
   const [editor, setEditor] = useState(null);
   const [history, setHistory] = useState(null);
   const [filter, setFilter] = useState('all');
+  const [teacherFilter, setTeacherFilter] = useState('');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -168,12 +145,13 @@ export default function StudentSupport() {
     setEditor(null);
     setMessage('');
     setError('');
+    setTeacherFilter('');
   }
 
   async function load(context, query) {
     const [queue, cases, teachers] = await Promise.all([
       studentSupportApi.review(query), studentSupportApi.cases(context),
-      isAdmin ? studentSupportApi.assignees(context) : Promise.resolve([]),
+      canAssign ? studentSupportApi.assignees(context) : Promise.resolve([]),
     ]);
     setScreen({ context, query, queue, cases, teachers });
   }
@@ -222,11 +200,13 @@ export default function StudentSupport() {
   }
 
   const today = screen?.queue.today || getLocalDateString();
-  const cases = screen?.cases.filter(item => filter === 'all' || (filter === 'overdue' ? item.overdue : item.status === filter)) || [];
+  const cases = screen?.cases.filter(item => (!teacherFilter || String(item.teacher_id ?? 'unassigned') === teacherFilter) &&
+    (filter === 'all' || (filter === 'overdue' ? item.overdue : item.status === filter))) || [];
+  const owners = [...new Map(screen?.cases.filter(item => item.teacher_id).map(item => [item.teacher_id, item.teacher_name]) || [])];
 
   return (
     <div className="space-y-6">
-      <header><h1 className="text-2xl font-semibold">Student support</h1>
+      <header><h1 className="text-2xl font-semibold">{isCoordinator ? 'Coordinator workspace' : 'Student support'}</h1>
         <p className="mt-1 text-sm text-slate-600">Review attendance and marks, assign a follow-up, and record what the recheck shows.</p></header>
       {error && <p role="alert" className="rounded-md bg-red-50 p-3 text-sm text-red-800">{error}</p>}
       {(busy || message) && <p role="status" className="text-sm text-slate-700">{busy || message}</p>}
@@ -266,14 +246,14 @@ export default function StudentSupport() {
                 <div><h3 className="font-semibold">{item.student_name}</h3>
                   <p className="text-sm text-slate-600">{item.admission_number} · {item.case_status ? statuses[item.case_status] : 'Needs review'}</p></div>
                 {item.actionable && <div className="flex gap-2">
-                  <button className={primary} disabled={Boolean(busy)} onClick={() => openEditor('review', item.student_id, 'assign')}>{isAdmin ? 'Assign' : 'Assign to me'}</button>
+                  <button className={primary} disabled={Boolean(busy)} onClick={() => openEditor('review', item.student_id, 'assign')}>{canAssign ? 'Assign' : 'Assign to me'}</button>
                   <button className={secondary} disabled={Boolean(busy)} onClick={() => openEditor('review', item.student_id, 'dismiss')}>Dismiss</button>
                 </div>}
               </div>
               <p className="text-sm">{[item.evidence.attendance && 'Attendance below threshold', item.evidence.marks && 'Declining marks'].filter(Boolean).join(' · ')}</p>
-              <Evidence evidence={item.evidence} attendanceLimited={item.attendance_limited} marksLimited={item.marks_limited} />
+              <ReviewEvidence evidence={item.evidence} attendanceLimited={item.attendance_limited} marksLimited={item.marks_limited} />
               {editor?.target === 'review' && editor.id === item.student_id && (
-                <SupportEditor key={editor.event} event={editor.event} item={item} teachers={screen.teachers} admin={isAdmin} today={today}
+                <SupportEditor key={editor.event} event={editor.event} item={item} teachers={screen.teachers} canAssign={canAssign} today={today}
                   busy={Boolean(busy)} onCancel={() => setEditor(null)} onSave={payload => save(item, payload, true)} />
               )}
             </li>)}
@@ -282,8 +262,16 @@ export default function StudentSupport() {
 
         <section className="space-y-4 rounded-xl border bg-white p-4 sm:p-6" aria-labelledby="follow-ups-title">
           <div className="flex flex-wrap items-end justify-between gap-2">
-            <div><h2 id="follow-ups-title" className="text-lg font-semibold">{isAdmin ? 'Follow-ups' : 'My follow-ups'}</h2>
-              <p className="text-sm text-slate-600">{screen.cases.filter(item => item.overdue).length} overdue · {screen.cases.filter(item => item.status === 'checked').length} checked</p></div>
+            <div><h2 id="follow-ups-title" className="text-lg font-semibold">{canAssign ? 'Follow-ups' : 'My follow-ups'}</h2>
+              <p className="text-sm text-slate-600">{screen.cases.filter(item => ['assigned', 'action_taken'].includes(item.status)).length} open · {screen.cases.filter(item => item.overdue).length} overdue · {screen.cases.filter(item => item.status === 'checked').length} checked</p></div>
+            {canAssign && <label className="space-y-1 text-sm font-medium">Teacher
+              <select className={schoolField} value={teacherFilter} onChange={event => {
+                setTeacherFilter(event.target.value); setEditor(null); setHistory(null);
+              }}>
+                <option value="">All teachers</option><option value="unassigned">Unassigned</option>
+                {owners.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+              </select>
+            </label>}
             <label className="space-y-1 text-sm font-medium">Filter
               <select className={schoolField} value={filter} onChange={event => { setFilter(event.target.value); setEditor(null); setHistory(null); }}>
                 <option value="all">All follow-ups</option><option value="overdue">Overdue</option>
@@ -300,17 +288,17 @@ export default function StudentSupport() {
             {item.action && <p className="text-sm">{item.action}</p>}
             {item.due_date && <p className="text-sm text-slate-600">Due {formatDateOnly(item.due_date)} · Recheck {formatDateOnly(item.recheck_date)}</p>}
             {item.outcome && <p className="text-sm font-medium">{outcomes[item.outcome]}</p>}
-            <Evidence evidence={item.evidence} />
+            <ReviewEvidence evidence={item.evidence} />
             <div className="flex flex-wrap gap-2">
               {item.status === 'assigned' && <button className={primary} disabled={Boolean(busy)} onClick={() => openEditor('case', item.id, 'action_taken')}>Record action</button>}
               {item.status === 'action_taken' && <button className={primary} disabled={Boolean(busy)} onClick={() => openEditor('case', item.id, 'check_in')}>Record check-in</button>}
               {['checked', 'dismissed'].includes(item.status) && <button className={secondary} disabled={Boolean(busy)} onClick={() => openEditor('case', item.id, 'reopen')}>Reopen</button>}
-              {isAdmin && ['assigned', 'action_taken'].includes(item.status) && <button className={secondary} disabled={Boolean(busy)} onClick={() => openEditor('case', item.id, 'reassign')}>Reassign</button>}
+              {canAssign && ['assigned', 'action_taken'].includes(item.status) && <button className={secondary} disabled={Boolean(busy)} onClick={() => openEditor('case', item.id, 'reassign')}>Reassign</button>}
               <button className={secondary} disabled={Boolean(busy)} onClick={() => readHistory(item.id)}>{history?.id === item.id ? 'Hide history' : 'View history'}</button>
             </div>
             {history?.id === item.id && <History events={history.events} />}
             {editor?.target === 'case' && editor.id === item.id && (
-              <SupportEditor key={editor.event} event={editor.event} item={item} teachers={screen.teachers} admin={isAdmin} today={today}
+              <SupportEditor key={editor.event} event={editor.event} item={item} teachers={screen.teachers} canAssign={canAssign} today={today}
                 busy={Boolean(busy)} onCancel={() => setEditor(null)} onSave={payload => save(item, payload, false)} />
             )}
           </li>)}</ul> : <p className="text-sm text-slate-600">No follow-ups match this selection.</p>}

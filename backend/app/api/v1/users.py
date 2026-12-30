@@ -10,8 +10,26 @@ from backend.app.models.user import User, UserRole
 from backend.app.schemas.user import UserCreate, UserResponse, UserUpdate
 from backend.app.services.audit_service import create_audit_entry
 from backend.app.services.auth_service import _revoke_user_refresh_sessions
+from backend.app.services import coordinator_service
 
 router = APIRouter(prefix="/users", tags=["Users"])
+
+
+@router.get("/{user_id}/coordinator-scope")
+def coordinator_scope(user_id: int, db: Session = Depends(get_db), _: User = Depends(require_admin)):
+    return coordinator_service.access_details(db, user_id)
+
+
+@router.post("/{user_id}/coordinator-scope")
+def assign_coordinator_scope(user_id: int, payload: coordinator_service.AssignmentInput, db: Session = Depends(get_db),
+                             admin: User = Depends(require_admin)):
+    return coordinator_service.grant_access(db, admin, user_id, payload)
+
+
+@router.delete("/{user_id}/coordinator-scope/{assignment_id}")
+def remove_coordinator_scope(user_id: int, assignment_id: int, db: Session = Depends(get_db),
+                             admin: User = Depends(require_admin)):
+    return coordinator_service.revoke_access(db, admin, user_id, assignment_id)
 
 
 @router.get("", response_model=List[UserResponse])

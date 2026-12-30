@@ -22,6 +22,7 @@ from sqlalchemy.engine import Engine
 from backend.app.core.config import settings
 from backend.app.core.logging import logger
 from backend.app.core.schema_upgrades import ensure_indexes
+from backend.app.models.user import UserRole
 
 # backend/app/core/migrations.py -> backend/migrations
 MIGRATIONS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "migrations")
@@ -93,6 +94,13 @@ def schema_differences(engine):
         differences = compare_metadata(context, Base.metadata)
         inspector = inspect(connection)
         tables = set(inspector.get_table_names())
+        if engine.dialect.name == "postgresql" and "users" in tables:
+            labels = next((item["labels"] for item in inspector.get_enums() if item["name"] == "userrole"), [])
+            expected = {role.value for role in UserRole}
+            if set(labels) == expected - {UserRole.COORDINATOR.value}:
+                differences.append(("missing_coordinator_enum_label",))
+            elif set(labels) != expected:
+                differences.append(("unexpected_userrole_enum_labels", labels))
         for name, table in Base.metadata.tables.items():
             if name not in tables:
                 continue
@@ -110,6 +118,17 @@ def _adoption_revision(engine, head):
     differences = schema_differences(engine)
     if not differences:
         return head
+    if head == "0004":
+        if not any(change[0] == "add_table" and change[1].name == "coordinator_assignments" for change in differences):
+            raise RuntimeError("Legacy schema differs from reviewed revisions. Stop and reconcile before stamping.")
+        differences = [change for change in differences if not (
+            change[0] == "add_table" and change[1].name == "coordinator_assignments"
+            or change[0] == "add_index" and change[1].table.name == "coordinator_assignments"
+            or change[0] == "missing_coordinator_enum_label"
+        )]
+        if not differences:
+            return "0003"
+        head = "0003"
     if head == "0003":
         feature_tables = {"school_import_profiles", "school_import_runs", "support_cases"}
         added_tables = {change[1].name for change in differences if change[0] == "add_table"}

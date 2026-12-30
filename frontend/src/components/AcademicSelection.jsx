@@ -1,13 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { academicsApi } from '../api/academics';
 import { institutionApi } from '../api/institution';
+import { studentSupportApi } from '../api/studentSupport';
 import { useAuth } from '../context/AuthContext';
 import { extractApiError } from '../utils/format';
 
 export const schoolField = 'w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900';
 
-export function useAcademicSelection({ includeExams = false } = {}) {
-  const { isTeacher, teacherId } = useAuth();
+export function useAcademicSelection({ includeExams = false, includeSubjects = true } = {}) {
+  const { isTeacher, isCoordinator, teacherId } = useAuth();
   const [context, setContext] = useState({ session_id: null, class_id: null, section_id: null, subject_id: null, exam_id: null });
   const [sessions, setSessions] = useState([]);
   const [sessionData, setSessionData] = useState({});
@@ -30,25 +31,25 @@ export function useAcademicSelection({ includeExams = false } = {}) {
     if (!sessionId || (isTeacher && !teacherId)) return;
     let active = true;
     Promise.all([
-      institutionApi.getClasses(sessionId),
+      isCoordinator ? studentSupportApi.coordinationOptions(sessionId) : institutionApi.getClasses(sessionId),
       isTeacher ? institutionApi.getTeacherAssignments(teacherId, sessionId) : Promise.resolve([]),
     ]).then(([classes, assignments]) => {
       if (active) setSessionData({ sessionId, classes, assignments });
     }).catch(err => { if (active) setError(extractApiError(err)); });
     return () => { active = false; };
-  }, [sessionId, isTeacher, teacherId]);
+  }, [sessionId, isTeacher, teacherId, isCoordinator]);
 
   useEffect(() => {
-    if (!sessionId || !classId) return;
+    if (!sessionId || !classId || isCoordinator) return;
     let active = true;
     Promise.all([
-      institutionApi.getSections(classId), institutionApi.getClassSubjects(classId),
+      institutionApi.getSections(classId), includeSubjects ? institutionApi.getClassSubjects(classId) : Promise.resolve([]),
       includeExams ? academicsApi.getExams({ session_id: sessionId, class_id: classId }) : Promise.resolve([]),
     ]).then(([sections, subjects, exams]) => {
       if (active) setClassData({ classId, sections, subjects, exams });
     }).catch(err => { if (active) setError(extractApiError(err)); });
     return () => { active = false; };
-  }, [sessionId, classId, includeExams]);
+  }, [sessionId, classId, includeExams, includeSubjects, isCoordinator]);
 
   function choose(event) {
     const { name, value } = event.target;
@@ -66,7 +67,8 @@ export function useAcademicSelection({ includeExams = false } = {}) {
   }
 
   const currentSession = sessionData.sessionId === sessionId ? sessionData : {};
-  const currentClass = classData.classId === classId ? classData : {};
+  const currentClass = isCoordinator ? (currentSession.classes?.find(item => item.id === classId) || {})
+    : classData.classId === classId ? classData : {};
   const assignments = (currentSession.assignments || []).filter(item => item.class_id === classId);
   const classes = (currentSession.classes || []).filter(item => !isTeacher ||
     currentSession.assignments.some(assignment => assignment.class_id === item.id));
@@ -77,7 +79,9 @@ export function useAcademicSelection({ includeExams = false } = {}) {
       (!sectionId || assignment.section_id === null || assignment.section_id === sectionId)));
   const exams = (currentClass.exams || []).filter(exam => !sectionId || !exam.section_id || exam.section_id === sectionId);
 
-  return { context, choose, sessions, classes, sections, subjects, exams, error, isTeacher };
+  const scoped = isTeacher || isCoordinator;
+  const noAssignments = scoped && currentSession.classes && classes.length === 0;
+  return { context, choose, sessions, classes, sections, subjects, exams, error, scoped, noAssignments };
 }
 
 function SchoolSelect({ label, name, value, options, placeholder, onChange, required = false, disabled = false }) {
@@ -92,8 +96,8 @@ function SchoolSelect({ label, name, value, options, placeholder, onChange, requ
   );
 }
 
-export default function AcademicSelection({ selection, assessment = false }) {
-  const { context, choose, sessions, classes, sections, subjects, exams, error, isTeacher } = selection;
+export default function AcademicSelection({ selection, assessment = false, scopeOnly = false }) {
+  const { context, choose, sessions, classes, sections, subjects, exams, error, scoped, noAssignments } = selection;
   return (
     <>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -102,17 +106,18 @@ export default function AcademicSelection({ selection, assessment = false }) {
         <SchoolSelect label="Class" name="class_id" value={context.class_id} options={classes}
           placeholder="Choose a class" onChange={choose} required disabled={!context.session_id} />
         <SchoolSelect label="Section" name="section_id" value={context.section_id} options={sections}
-          placeholder={isTeacher ? 'My assigned sections' : 'All sections'} onChange={choose} disabled={!context.class_id} />
-        {assessment ? (
+          placeholder={scoped ? 'My assigned sections' : 'All sections'} onChange={choose} disabled={!context.class_id} />
+        {!scopeOnly && (assessment ? (
           <SchoolSelect label="Exam" name="exam_id" value={context.exam_id}
             options={exams.map(exam => ({ ...exam, name: `${exam.name} (${exam.subject_name || 'Subject'} · ${exam.date})` }))}
             placeholder="Choose an exam" onChange={choose} required disabled={!context.class_id} />
         ) : (
           <SchoolSelect label="Subject" name="subject_id" value={context.subject_id} options={subjects}
             placeholder="Choose a subject" onChange={choose} required disabled={!context.class_id} />
-        )}
+        ))}
       </div>
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      {noAssignments && <p className="text-sm text-slate-600">You have no class assignments in this session.</p>}
     </>
   );
 }

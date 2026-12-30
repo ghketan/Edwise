@@ -4,6 +4,7 @@ import { KeyRound, CheckCircle, AlertCircle } from 'lucide-react';
 import { authApi } from '../api/auth';
 import { useAuth } from '../context/AuthContext';
 import { extractApiError } from '../utils/format';
+import { roleHome } from '../utils/roleHome';
 
 const MAX_PASSWORD_BYTES = 72; // bcrypt limit: counted in bytes, not characters
 
@@ -17,7 +18,7 @@ export default function ChangePassword() {
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
 
-  const homePath = role === 'ADMINISTRATOR' ? '/admin' : role === 'TEACHER' ? '/teacher' : '/student';
+  const homePath = roleHome(role);
 
   const submit = async (e) => {
     e.preventDefault();

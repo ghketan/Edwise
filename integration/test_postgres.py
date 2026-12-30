@@ -59,6 +59,7 @@ def pg():
         assert "already at" in run_migrations(engine)
         with Session(engine) as db:
             assert db.get(User, 1).username == "fixture"
+            assert db.scalar(text("SELECT CAST('COORDINATOR' AS userrole)")) == UserRole.COORDINATOR.value
             today = date.today()
             db.add(AcademicSession(name="School", start_date=today, end_date=today + timedelta(days=90),
                                    is_active=True))

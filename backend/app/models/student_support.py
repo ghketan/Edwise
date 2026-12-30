@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Date, ForeignKey, Index, Integer, JSON, String, Text
+from sqlalchemy import Column, Date, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint
 
 from backend.app.core.database import Base
 from backend.app.models.base import TimestampMixin
@@ -53,3 +53,18 @@ class SupportCase(Base, TimestampMixin):
     __mapper_args__ = {"version_id_col": version}
 
     __table_args__ = (Index("ix_support_cases_context", "class_id", "subject_id", "section_id"),)
+
+
+class CoordinatorAssignment(Base):
+    __tablename__ = "coordinator_assignments"
+
+    id = Column(Integer, primary_key=True)
+    coordinator_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    class_id = Column(Integer, ForeignKey("classes.id", ondelete="CASCADE"), nullable=False)
+    section_id = Column(Integer, ForeignKey("sections.id", ondelete="CASCADE"), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("coordinator_id", "class_id", "section_id", name="uq_coordinator_section"),
+        Index("uq_coordinator_whole_class", coordinator_id, class_id, unique=True,
+              postgresql_where=section_id.is_(None), sqlite_where=section_id.is_(None)),
+    )
