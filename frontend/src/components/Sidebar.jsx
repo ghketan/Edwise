@@ -15,6 +15,8 @@ import {
   Sparkles,
   UserCheck,
   Activity,
+  FileUp,
+  ListChecks,
 } from 'lucide-react';
 
 export default function Sidebar() {
@@ -25,6 +27,8 @@ export default function Sidebar() {
     { to: '/admin/users', label: 'User Accounts', icon: UserCheck },
     { to: '/admin/setup', label: 'Classes & Teachers', icon: Settings },
     { to: '/admin/roster', label: 'Student Rosters', icon: Users },
+    { to: '/admin/imports', label: 'School Imports', icon: FileUp },
+    { to: '/student-support', label: 'Student Support', icon: ListChecks },
     { to: '/admin/rules', label: 'Recommendation Rules', icon: Sparkles },
     { to: '/admin/models', label: 'ML Model Registry', icon: BrainCircuit },
     { to: '/admin/audit', label: 'Audit Trail', icon: ShieldCheck },
@@ -36,6 +40,7 @@ export default function Sidebar() {
     { to: '/teacher/marks', label: 'Exams & Marks', icon: Award },
     { to: '/teacher/assignments', label: 'Assignments', icon: BookOpen },
     { to: '/teacher/analytics', label: 'Analytics & Reports', icon: BarChart3 },
+    { to: '/student-support', label: 'Student Support', icon: ListChecks },
   ];
 
   const studentLinks = [

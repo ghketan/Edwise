@@ -15,6 +15,8 @@ from backend.app.api.v1 import (
     ml,
     recommendations,
     reports,
+    school_imports,
+    student_support,
     students,
     users,
 )
@@ -37,5 +39,7 @@ if settings.predictions_enabled:
 api_router.include_router(students.router)
 api_router.include_router(reports.router)
 api_router.include_router(audit.router)
+api_router.include_router(school_imports.router)
+api_router.include_router(student_support.router)
 api_router.include_router(legal.router)
 

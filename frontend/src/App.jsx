@@ -15,6 +15,7 @@ const AdminDashboard = lazy(() => import('./pages/admin/AdminDashboard'));
 const UserManagement = lazy(() => import('./pages/admin/UserManagement'));
 const SetupClasses = lazy(() => import('./pages/admin/SetupClasses'));
 const RosterImport = lazy(() => import('./pages/admin/RosterImport'));
+const SchoolImports = lazy(() => import('./pages/admin/SchoolImports'));
 const RecommendationRules = lazy(() => import('./pages/admin/RecommendationRules'));
 const ModelRegistry = lazy(() => import('./pages/admin/ModelRegistry'));
 const AuditLogs = lazy(() => import('./pages/admin/AuditLogs'));
@@ -25,6 +26,7 @@ const MarksEntry = lazy(() => import('./pages/teacher/MarksEntry'));
 const StudentDetail = lazy(() => import('./pages/teacher/StudentDetail'));
 const TeacherAssignments = lazy(() => import('./pages/teacher/Assignments'));
 const AnalyticsReports = lazy(() => import('./pages/teacher/AnalyticsReports'));
+const StudentSupport = lazy(() => import('./pages/teacher/StudentSupport'));
 
 const StudentDashboard = lazy(() => import('./pages/student/StudentDashboard'));
 const StudentAssignments = lazy(() => import('./pages/student/StudentAssignments'));
@@ -134,6 +136,7 @@ export default function App() {
                   <Route path="/admin/users" element={<UserManagement />} />
                   <Route path="/admin/setup" element={<SetupClasses />} />
                   <Route path="/admin/roster" element={<RosterImport />} />
+                  <Route path="/admin/imports" element={<SchoolImports />} />
                   {showModels && <>
                   <Route path="/admin/rules" element={<RecommendationRules />} />
                   <Route path="/admin/models" element={<ModelRegistry />} />
@@ -143,6 +146,7 @@ export default function App() {
 
                 {/* Teacher routes (also accessible to admin) */}
                 <Route element={<ProtectedRoute allowedRoles={['TEACHER', 'ADMINISTRATOR']} />}>
+                  <Route path="/student-support" element={<StudentSupport />} />
                   <Route path="/teacher" element={<TeacherDashboard />} />
                   <Route path="/teacher/attendance" element={<AttendanceEntry />} />
                   <Route path="/teacher/marks" element={<MarksEntry />} />

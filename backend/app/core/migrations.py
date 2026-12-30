@@ -106,10 +106,21 @@ def schema_differences(engine):
 
 
 def _adoption_revision(engine, head):
-    # Only two unversioned layouts are supported. Never infer an arbitrary revision from a marker.
+    # Recognize reviewed layouts by their complete differences from current metadata.
     differences = schema_differences(engine)
     if not differences:
         return head
+    if head == "0003":
+        feature_tables = {"school_import_profiles", "school_import_runs", "support_cases"}
+        added_tables = {change[1].name for change in differences if change[0] == "add_table"}
+        if added_tables == feature_tables:
+            differences = [change for change in differences if not (
+                change[0] == "add_table" and change[1].name in feature_tables
+                or change[0] == "add_index" and change[1].table.name in feature_tables
+            )]
+            if not differences:
+                return "0002"
+            head = "0002"
     additions = {("users", "mfa_secret"), ("users", "mfa_counter"),
                  ("attendance_records", "version"), ("marks", "version")}
     if head == "0002" and len(differences) == len(additions) and all(
